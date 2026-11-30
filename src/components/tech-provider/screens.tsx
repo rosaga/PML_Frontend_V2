@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import {
   ArrowLeft, ArrowRight, BarChart3, BookUser, CheckCheck, CircleAlert, ClipboardList,
-  FileText, GitBranch, Inbox, Megaphone, MessageSquare, Plus, Send, Settings,
+  GitBranch, Inbox, Megaphone, MessageSquare, Plus, Send, Settings,
   Tag, Users, Wallet, Zap,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/whatsapp/ui/card";
@@ -18,7 +18,8 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { TechProviderHeader, useTechProviderWorkspace } from "./dashboard-shell";
 import { quickstartFeatures, TECH_PROVIDER_BASE as BASE } from "./navigation";
 import { Choice, EmptyTable, Field, PendingButton, PreviewNotice, SearchToolbar } from "./preview-ui";
-import { TemplateEditor } from "./template-editor";
+import { TemplatesScreen } from "./templates-screen";
+import { AccountDetails } from "./account-details";
 import { CampaignComposer, MessageComposer } from "./message-composer";
 import { AutomationEditor } from "./automation-editor";
 
@@ -27,15 +28,17 @@ function Page({ title, description, children, live = false }: { title: string; d
 }
 
 function Quickstart() {
-  const { connected } = useTechProviderWorkspace();
+  const { connected, accountLoading, accountError, refreshAccount } = useTechProviderWorkspace();
+  const connectionTitle = accountLoading ? "Checking WhatsApp account" : accountError ? "Could not load WhatsApp account" : connected ? "WhatsApp Connected" : "Connect WhatsApp Business";
+  const connectionDescription = accountLoading ? "Loading details for your selected organization." : accountError || (connected ? "Your WhatsApp Business account is connected. Explore your Tech Provider workspace below." : "Connect your business directly through Meta embedded signup.");
   return <Page title="Dashboard" description="WhatsApp Business Messaging Platform" live>
     <Card className="border-warning/50 bg-warning/5"><CardContent className="flex flex-wrap items-center gap-4">
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warning/20"><Settings className="h-5 w-5 text-warning" /></div>
-      <div className="min-w-0 flex-1"><h3 className="font-medium">{connected ? "WhatsApp Connected" : "Connect WhatsApp Business"}</h3><p className="mt-1 text-sm text-muted-foreground">{connected ? "Embedded signup completed during this visit. Explore your Tech Provider workspace below." : "Connect your business directly through Meta embedded signup."}</p></div>
-      <Link href={`${BASE}/embedded-signup`} className="inline-flex items-center gap-1 text-sm font-medium text-primary">{connected ? "View Connection" : "Connect Now"}<ArrowRight className="h-4 w-4" /></Link>
+      <div className="min-w-0 flex-1"><h3 className="font-medium">{connectionTitle}</h3><p className="mt-1 text-sm text-muted-foreground">{connectionDescription}</p></div>
+      {!accountLoading && (accountError ? <Button variant="outline" onClick={refreshAccount}>Retry account details</Button> : <Link href={`${BASE}/${connected ? "settings/account" : "embedded-signup"}`} className="inline-flex items-center gap-1 text-sm font-medium text-primary">{connected ? "View Connection" : "Connect Now"}<ArrowRight className="h-4 w-4" /></Link>)}
     </CardContent></Card>
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{quickstartFeatures.map((feature) => <Link key={feature.path} href={`${BASE}/${feature.path}`}><Card className="h-full transition-all hover:border-primary/50 hover:shadow-md"><CardHeader><div className={`flex h-12 w-12 items-center justify-center rounded-lg ${feature.color}`}><feature.icon className="h-6 w-6" /></div><CardTitle className="mt-4">{feature.name}</CardTitle><CardDescription>{feature.description}</CardDescription></CardHeader><CardContent><span className="flex items-center text-sm text-primary">{feature.path === "embedded-signup" ? "Connect" : "Open"}<ArrowRight className="ml-1 h-4 w-4" /></span></CardContent></Card></Link>)}</div>
-    <div role="note" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">Embedded signup is available. Other features are in preview; sending, saving, and payments are coming soon.</div>
+    <div role="note" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">Embedded signup, account details, template creation, and single-recipient messaging are available. Bulk messaging, campaigns, and payments are coming soon.</div>
     <Accordion type="single" collapsible defaultValue="getting-started"><AccordionItem value="getting-started"><AccordionTrigger>Getting Started with WhatsApp</AccordionTrigger><AccordionContent className="space-y-4">
       <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800"><h4 className="font-semibold">Prerequisites</h4><p>You need administrator access to the Meta business portfolio and a phone number eligible for the signup flow.</p></div>
       <ol className="space-y-3">{["Open Embedded Signup and sign in to Meta.", "Select your existing business portfolio, then create or select a WhatsApp Business Account.", "Complete phone verification and finish Meta signup.", "Explore templates, messages, contacts, and automations as the remaining features become available."].map((step, index) => <li key={step} className="flex items-start gap-3 text-sm"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground">{index + 1}</span><span className="text-muted-foreground">{step}</span></li>)}</ol>
@@ -69,16 +72,6 @@ function InboxScreen() {
     <SearchToolbar placeholder="Search by name or mobile number..."><div className="w-40"><Choice label="Tag filter" options={["All tags"]} /></div></SearchToolbar>
     <Tabs value={filter} onValueChange={setFilter}><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="unread">Unread</TabsTrigger><TabsTrigger value="read">Read</TabsTrigger></TabsList></Tabs>
     <EmptyTable columns={["Name", "Mobile Number", "Messages", "Last Message", "Last Activity", "Actions"]} title={filter === "unread" ? "No unread conversations" : "No conversations yet"} icon={Inbox} previewHref={`${BASE}/inbox/preview`} previewLabel="Preview conversation" />
-  </Page>;
-}
-
-function Templates() {
-  const [view, setView] = useState("list");
-  return <Page title="Message Templates" description="Create and manage your WhatsApp message templates">
-    <Tabs value={view} onValueChange={setView}><div className="mb-6 flex flex-wrap items-center justify-between gap-3"><TabsList><TabsTrigger value="list">All Templates</TabsTrigger><TabsTrigger value="create"><Plus className="mr-2 h-4 w-4" />Create New</TabsTrigger></TabsList>{view === "list" && <Button onClick={() => setView("create")}><Plus className="h-4 w-4" />New Template</Button>}</div>
-      <TabsContent value="list" className="space-y-5"><SearchToolbar placeholder="Search by name..."><div className="w-40"><Choice label="Status" options={["All Statuses", "Approved", "Pending", "Rejected", "Paused", "Disabled"]} /></div><div className="w-40"><Choice label="Category" options={["All Categories", "Marketing", "Utility", "Authentication"]} /></div></SearchToolbar><EmptyTable columns={["Name", "Category", "Language", "Status", "Actions"]} title="No Templates" icon={FileText} /></TabsContent>
-      <TabsContent value="create"><TemplateEditor /></TabsContent>
-    </Tabs>
   </Page>;
 }
 
@@ -168,9 +161,8 @@ function WebhookSettings() {
 }
 
 function AccountSettings() {
-  return <div className="max-w-2xl space-y-6"><Card><CardHeader><CardTitle>Business Information</CardTitle><CardDescription>Manage your WhatsApp business profile</CardDescription></CardHeader><CardContent className="space-y-5"><Field label="Business Name"><Input aria-label="Business Name" placeholder="Enter business name" /></Field><Field label="About"><Input aria-label="Business About" placeholder="A short introduction to your business" /></Field><Field label="Description"><Textarea aria-label="Business Description" placeholder="Describe your business" /></Field><Field label="Business Email"><Input type="email" aria-label="Business Email" placeholder="hello@example.com" /></Field><Field label="Website"><Input type="url" aria-label="Business Website" placeholder="https://example.com" /></Field><PendingButton>Save Changes</PendingButton></CardContent></Card>
+  return <div className="max-w-2xl space-y-6"><AccountDetails /><PreviewNotice /><Card><CardHeader><CardTitle>Business Information</CardTitle><CardDescription>Manage your WhatsApp business profile</CardDescription></CardHeader><CardContent className="space-y-5"><Field label="Business Name"><Input aria-label="Business Name" placeholder="Enter business name" /></Field><Field label="About"><Input aria-label="Business About" placeholder="A short introduction to your business" /></Field><Field label="Description"><Textarea aria-label="Business Description" placeholder="Describe your business" /></Field><Field label="Business Email"><Input type="email" aria-label="Business Email" placeholder="hello@example.com" /></Field><Field label="Website"><Input type="url" aria-label="Business Website" placeholder="https://example.com" /></Field><PendingButton>Save Changes</PendingButton></CardContent></Card>
     <Card><CardHeader><CardTitle>WhatsApp Connection</CardTitle><CardDescription>Connect directly to Meta using embedded signup</CardDescription></CardHeader><CardContent className="space-y-4"><p className="text-sm text-muted-foreground">Connect your business portfolio, WhatsApp Business Account, and phone number through Meta.</p><Button asChild><Link href={`${BASE}/embedded-signup`}>Open Embedded Signup<ArrowRight className="h-4 w-4" /></Link></Button></CardContent></Card>
-    <Card><CardHeader><CardTitle>Account Information</CardTitle></CardHeader><CardContent className="space-y-3">{["Business ID", "WABA ID", "Phone Number ID", "Display Phone Number", "Verified Name"].map((label) => <div key={label} className="flex items-center justify-between gap-3 border-b pb-3 text-sm"><span>{label}</span><span className="text-muted-foreground">—</span></div>)}<p className="text-xs text-muted-foreground">Account details will be available when account management is connected.</p></CardContent></Card>
   </div>;
 }
 
@@ -188,8 +180,8 @@ export function TechProviderScreen({ page, initialTab }: { page: string; initial
     case "quickstart": return <Quickstart />;
     case "dashboard": return <Analytics />;
     case "inbox": case "recipients": return <InboxScreen />;
-    case "templates": return <Templates />;
-    case "send": case "bulk": return <Page title="Send Messages" description="Send individual or bulk WhatsApp messages"><MessageComposer initialTab={page === "bulk" ? "bulk" : initialTab} /></Page>;
+    case "templates": return <TemplatesScreen />;
+    case "send": case "bulk": return <Page title="Send Messages" description="Send WhatsApp text, attachments, or approved templates" live><MessageComposer initialTab={page === "bulk" ? "bulk" : initialTab} /></Page>;
     case "campaigns": return <Campaigns />;
     case "meta-flows": return <MetaFlows />;
     case "messages": return <Reports />;
@@ -200,8 +192,8 @@ export function TechProviderScreen({ page, initialTab }: { page: string; initial
     case "automations/reporting": return <AutomationReporting />;
     case "settings/topups": return <TopUps />;
     case "webhook": return <Page title="Webhook Configuration" description="Configure webhook notifications for your WhatsApp account"><WebhookSettings /></Page>;
-    case "settings": return <Page title="Settings" description="Manage your account and WhatsApp preferences"><Tabs defaultValue="account"><TabsList className="mb-6"><TabsTrigger value="account">Account</TabsTrigger><TabsTrigger value="webhook">Webhooks</TabsTrigger></TabsList><TabsContent value="account"><AccountSettings /></TabsContent><TabsContent value="webhook"><WebhookSettings /></TabsContent></Tabs></Page>;
-    case "user": case "settings/account": return <Page title="Account Settings" description="Configure your WhatsApp account and business profile"><AccountSettings /></Page>;
+    case "settings": return <Page title="Settings" description="Manage your account and WhatsApp preferences" live><Tabs defaultValue="account"><TabsList className="mb-6"><TabsTrigger value="account">Account</TabsTrigger><TabsTrigger value="webhook">Webhooks</TabsTrigger></TabsList><TabsContent value="account"><AccountSettings /></TabsContent><TabsContent value="webhook" className="space-y-6"><PreviewNotice /><WebhookSettings /></TabsContent></Tabs></Page>;
+    case "user": case "settings/account": return <Page title="Account Settings" description="Configure your WhatsApp account and business profile" live><AccountSettings /></Page>;
     default: return null;
   }
 }
