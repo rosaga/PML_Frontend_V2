@@ -102,7 +102,7 @@ export function TechProviderShell({ children }: { children: ReactNode }) {
             <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
               <Link href={`${BASE}/quickstart`} aria-current={quickstartActive ? "page" : undefined} className={linkClass(quickstartActive)}><LayoutDashboard className="h-5 w-5" />Quickstart</Link>
               <Link href={`${BASE}/embedded-signup`} aria-current={pathname === `${BASE}/embedded-signup` ? "page" : undefined} className={linkClass(pathname === `${BASE}/embedded-signup`)}><PlugZap className="h-5 w-5" />Embedded Signup</Link>
-              <Link href={`${BASE}/inbox`} className={linkClass(pathname === `${BASE}/inbox`)}><Inbox className="h-5 w-5" />Inbox</Link>
+              <Link href={`${BASE}/inbox`} className={linkClass(pathname === `${BASE}/inbox` || pathname.startsWith(`${BASE}/inbox/`))}><Inbox className="h-5 w-5" />Inbox</Link>
               <Link href={`${BASE}/dashboard`} className={linkClass(pathname === `${BASE}/dashboard`)}><BarChart3 className="h-5 w-5" />Analytics</Link>
               {navigationGroups.map((group) => {
                 const active = group.items.some((item) => pathname === `${BASE}/${item.path}`);

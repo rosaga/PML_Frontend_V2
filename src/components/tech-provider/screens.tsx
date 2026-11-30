@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
+import { InboxScreen } from "./inbox-screen";
+import { MessageReports } from "./message-reports";
 import {
   ArrowLeft, ArrowRight, BarChart3, BookUser, CheckCheck, CircleAlert, ClipboardList,
-  GitBranch, Inbox, Megaphone, MessageSquare, Plus, Send, Settings,
+  GitBranch, Megaphone, MessageSquare, Plus, Send, Settings,
   Tag, Users, Wallet, Zap,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/whatsapp/ui/card";
@@ -66,14 +68,6 @@ function Analytics() {
   </Page>;
 }
 
-function InboxScreen() {
-  const [filter, setFilter] = useState("all");
-  return <Page title="Inbox" description="View and chat with all your WhatsApp conversations">
-    <SearchToolbar placeholder="Search by name or mobile number..."><div className="w-40"><Choice label="Tag filter" options={["All tags"]} /></div></SearchToolbar>
-    <Tabs value={filter} onValueChange={setFilter}><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="unread">Unread</TabsTrigger><TabsTrigger value="read">Read</TabsTrigger></TabsList></Tabs>
-    <EmptyTable columns={["Name", "Mobile Number", "Messages", "Last Message", "Last Activity", "Actions"]} title={filter === "unread" ? "No unread conversations" : "No conversations yet"} icon={Inbox} previewHref={`${BASE}/inbox/preview`} previewLabel="Preview conversation" />
-  </Page>;
-}
 
 function Campaigns() {
   const [create, setCreate] = useState(false);
@@ -146,14 +140,6 @@ function AutomationReporting() {
   </Page>;
 }
 
-function Reports() {
-  const [filters, setFilters] = useState(false);
-  return <Page title="Message History" description="View and search your WhatsApp messages">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">Message Reports</h2><div className="flex gap-3"><Button variant="outline" onClick={() => setFilters(!filters)} aria-expanded={filters}>Filters</Button><PendingButton variant="outline">Export</PendingButton></div></div>
-    {filters && <Card><CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"><Field label="Mobile Number"><Input aria-label="Report Mobile Number" placeholder="Search mobile number" /></Field><Field label="Category"><Choice label="Report Category" options={["All Categories", "Marketing", "Utility", "Authentication"]} /></Field><Field label="Status"><Choice label="Message Status" options={["All Statuses", "Sent", "Delivered", "Read", "Queued", "Failed"]} /></Field><Field label="Template Name"><Input aria-label="Report Template Name" placeholder="Template name" /></Field><Field label="Campaign Name"><Input aria-label="Report Campaign Name" placeholder="Campaign name" /></Field><Field label="From Date"><Input type="datetime-local" aria-label="Reports from date" /></Field><Field label="To Date"><Input type="datetime-local" aria-label="Reports to date" /></Field><div className="self-end"><PendingButton>Apply Filters</PendingButton></div></CardContent></Card>}
-    <SearchToolbar placeholder="Search messages..." /><EmptyTable columns={["Mobile Number", "Direction", "Type", "Content", "Category", "Status", "Date"]} title="No messages found" icon={MessageSquare} />
-  </Page>;
-}
 
 function WebhookSettings() {
   const [headers, setHeaders] = useState<number[]>([]);
@@ -184,7 +170,7 @@ export function TechProviderScreen({ page, initialTab }: { page: string; initial
     case "send": case "bulk": return <Page title="Send Messages" description="Send WhatsApp text, attachments, or approved templates" live><MessageComposer initialTab={page === "bulk" ? "bulk" : initialTab} /></Page>;
     case "campaigns": return <Campaigns />;
     case "meta-flows": return <MetaFlows />;
-    case "messages": return <Reports />;
+    case "messages": return <MessageReports />;
     case "contacts": return <Contacts />;
     case "tags": return <Tags />;
     case "groups": return <Groups />;

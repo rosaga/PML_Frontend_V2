@@ -2,30 +2,19 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, ClipboardList, MessageSquare, Paperclip, Plus, Send, User, Users } from "lucide-react";
+import { ArrowLeft, ClipboardList, MessageSquare, Plus, User, Users } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/whatsapp/ui/card";
 import { Button } from "@/components/whatsapp/ui/button";
 import { Input } from "@/components/whatsapp/ui/input";
-import { Textarea } from "@/components/whatsapp/ui/textarea";
 import { Badge } from "@/components/whatsapp/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/whatsapp/ui/dialog";
+import { InboxScreen } from "./inbox-screen";
 import { TechProviderHeader } from "./dashboard-shell";
 import { TECH_PROVIDER_BASE as BASE } from "./navigation";
 import { Choice, EmptyTable, Field, PendingButton, PreviewNotice, SearchToolbar } from "./preview-ui";
 
 function DetailPage({ title, back, children }: { title: string; back: string; children: ReactNode }) {
   return <><TechProviderHeader title={title} description="Tech Provider workspace" /><div className="space-y-6 p-4 sm:p-6"><PreviewNotice /><Button asChild variant="ghost"><Link href={`${BASE}/${back}`}><ArrowLeft className="h-4 w-4" />Back to {back === "meta-flows" ? "Meta Flows" : back.charAt(0).toUpperCase() + back.slice(1)}</Link></Button>{children}</div></>;
-}
-
-function Conversation({ id }: { id: string }) {
-  const [message, setMessage] = useState("");
-  return <DetailPage title="Conversation" back="inbox"><div className="grid overflow-hidden rounded-xl border bg-card xl:grid-cols-[280px_minmax(0,1fr)]">
-    <div className="hidden border-r p-4 xl:block"><h2 className="mb-4 font-semibold">Conversations</h2><Input aria-label="Search conversations" placeholder="Search conversations..." /><p className="py-12 text-center text-sm text-muted-foreground">No conversations yet</p></div>
-    <div className="flex min-w-0 flex-col"><div className="flex items-center gap-3 border-b p-4"><div className="rounded-full bg-muted p-3"><User className="h-5 w-5" /></div><div><p className="font-semibold">{id === "preview" ? "Contact" : id}</p><p className="text-xs text-muted-foreground">Conversation preview</p></div><Button asChild variant="outline" className="ml-auto"><Link href={`${BASE}/contacts/${encodeURIComponent(id)}`}>Contact Details</Link></Button></div>
-      <div className="flex min-h-80 flex-1 flex-col items-center justify-center gap-3 bg-[#efeae2] p-6 text-center text-muted-foreground"><MessageSquare className="h-10 w-10 opacity-40" /><p className="text-sm">Messages will appear here when the inbox is available.</p></div>
-      <div className="space-y-3 border-t p-4"><Field label="Reply"><Textarea aria-label="Reply" rows={3} placeholder="Type a message..." value={message} onChange={(event) => setMessage(event.target.value)} /></Field><div className="flex flex-wrap items-center justify-between gap-3"><label className="inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"><Paperclip className="h-4 w-4" />Attach file<input type="file" aria-label="Attach file" className="max-w-40 text-xs" /></label><PendingButton><Send className="h-4 w-4" />Send</PendingButton></div></div>
-    </div>
-  </div></DetailPage>;
 }
 
 function Contact({ id }: { id: string }) {
@@ -52,7 +41,7 @@ function CampaignDetails({ id }: { id: string }) {
 
 export function TechProviderDetailScreen({ kind, id }: { kind: string; id: string }) {
   switch (kind) {
-    case "conversation": return <Conversation id={id} />;
+    case "conversation": return <InboxScreen peer={id} />;
     case "contact": return <Contact id={id} />;
     case "group": return <GroupContacts />;
     case "campaign": return <CampaignDetails id={id} />;
