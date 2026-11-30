@@ -4,6 +4,8 @@ import SidebarSms from "@/components/sidebarsms/sidebarsms";
 import SmsNavbar from "@/components/sms-navbar/smsnavbar";
 import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import TermsUpdateBanner from "@/components/terms-update-banner/terms-update-banner";
+import { Suspense } from "react";
+import SmsPaymentFeedback from "@/components/payments/sms-payment-feedback";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -27,6 +29,9 @@ export default function RootLayout({ children }) {
               <main className="flex-1 w-full relative">
                 {children}
               </main>
+              <Suspense fallback={null}>
+                <SmsPaymentFeedback />
+              </Suspense>
             </div>
           </div>
         </SessionProviderWrapper>
