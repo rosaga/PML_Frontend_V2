@@ -5,11 +5,13 @@ import { TechProviderDetailScreen } from "@/components/tech-provider/detail-scre
 
 export default function TechProviderFeaturePage({ params, searchParams }: {
   params: { section: string[] };
-  searchParams: { tab?: string };
+  searchParams: { tab?: string; campaign_id?: string };
 }) {
   const page = params.section.join("/");
   const detail = resolveDetailRoute(params.section);
   if (detail) return <TechProviderDetailScreen key={page} kind={detail.kind} id={detail.id} />;
   if (!previewRoutes.includes(page)) notFound();
-  return <TechProviderScreen key={`${page}:${searchParams.tab || ""}`} page={page} initialTab={searchParams.tab} />;
+  const campaignId = typeof searchParams.campaign_id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(searchParams.campaign_id)
+    ? searchParams.campaign_id.toLowerCase() : undefined;
+  return <TechProviderScreen key={`${page}:${searchParams.tab || ""}:${campaignId || ""}`} page={page} initialTab={searchParams.tab} campaignId={campaignId} />;
 }

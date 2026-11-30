@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
+import { ContactsScreen, TagsScreen } from "./contact-screens";
+import { GroupsScreen } from "./group-screens";
 import { InboxScreen } from "./inbox-screen";
 import { MessageReports } from "./message-reports";
 import {
-  ArrowLeft, ArrowRight, BarChart3, BookUser, CheckCheck, CircleAlert, ClipboardList,
-  GitBranch, Megaphone, MessageSquare, Plus, Send, Settings,
-  Tag, Users, Wallet, Zap,
+  ArrowLeft, ArrowRight, BarChart3, CheckCheck, CircleAlert, ClipboardList,
+  GitBranch, MessageSquare, Plus, Send, Settings,
+  Users, Wallet, Zap,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/whatsapp/ui/card";
 import { Button } from "@/components/whatsapp/ui/button";
@@ -22,7 +24,8 @@ import { quickstartFeatures, TECH_PROVIDER_BASE as BASE } from "./navigation";
 import { Choice, EmptyTable, Field, PendingButton, PreviewNotice, SearchToolbar } from "./preview-ui";
 import { TemplatesScreen } from "./templates-screen";
 import { AccountDetails } from "./account-details";
-import { CampaignComposer, MessageComposer } from "./message-composer";
+import { MessageComposer } from "./message-composer";
+import { CampaignsScreen } from "./campaign-screens";
 import { AutomationEditor } from "./automation-editor";
 
 function Page({ title, description, children, live = false }: { title: string; description: string; children: ReactNode; live?: boolean }) {
@@ -40,7 +43,7 @@ function Quickstart() {
       {!accountLoading && (accountError ? <Button variant="outline" onClick={refreshAccount}>Retry account details</Button> : <Link href={`${BASE}/${connected ? "settings/account" : "embedded-signup"}`} className="inline-flex items-center gap-1 text-sm font-medium text-primary">{connected ? "View Connection" : "Connect Now"}<ArrowRight className="h-4 w-4" /></Link>)}
     </CardContent></Card>
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{quickstartFeatures.map((feature) => <Link key={feature.path} href={`${BASE}/${feature.path}`}><Card className="h-full transition-all hover:border-primary/50 hover:shadow-md"><CardHeader><div className={`flex h-12 w-12 items-center justify-center rounded-lg ${feature.color}`}><feature.icon className="h-6 w-6" /></div><CardTitle className="mt-4">{feature.name}</CardTitle><CardDescription>{feature.description}</CardDescription></CardHeader><CardContent><span className="flex items-center text-sm text-primary">{feature.path === "embedded-signup" ? "Connect" : "Open"}<ArrowRight className="ml-1 h-4 w-4" /></span></CardContent></Card></Link>)}</div>
-    <div role="note" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">Embedded signup, account details, template creation, and single-recipient messaging are available. Bulk messaging, campaigns, and payments are coming soon.</div>
+    <div role="note" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">Use Send Message for single or bulk sends, or open Campaigns to schedule and track delivery.</div>
     <Accordion type="single" collapsible defaultValue="getting-started"><AccordionItem value="getting-started"><AccordionTrigger>Getting Started with WhatsApp</AccordionTrigger><AccordionContent className="space-y-4">
       <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800"><h4 className="font-semibold">Prerequisites</h4><p>You need administrator access to the Meta business portfolio and a phone number eligible for the signup flow.</p></div>
       <ol className="space-y-3">{["Open Embedded Signup and sign in to Meta.", "Select your existing business portfolio, then create or select a WhatsApp Business Account.", "Complete phone verification and finish Meta signup.", "Explore templates, messages, contacts, and automations as the remaining features become available."].map((step, index) => <li key={step} className="flex items-start gap-3 text-sm"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground">{index + 1}</span><span className="text-muted-foreground">{step}</span></li>)}</ol>
@@ -68,43 +71,6 @@ function Analytics() {
   </Page>;
 }
 
-
-function Campaigns() {
-  const [create, setCreate] = useState(false);
-  return <Page title="Campaigns" description="View all WhatsApp campaign performance and delivery stats">
-    <div className="flex items-center justify-between gap-3"><span className="text-sm text-muted-foreground">Campaign performance</span><Button onClick={() => setCreate(true)}><Plus className="h-4 w-4" />Create Campaign</Button></div>
-    <EmptyTable columns={["Campaign", "Group", "Created By", "Total Messages", "Sent", "Failed", "Date"]} title="No campaigns found" icon={Megaphone} previewHref={`${BASE}/campaigns/preview`} />
-    <Dialog open={create} onOpenChange={setCreate}><DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto"><DialogHeader><DialogTitle>Create Campaign</DialogTitle><DialogDescription>Explore campaign setup. Sending and scheduling are coming soon.</DialogDescription></DialogHeader><CampaignComposer /></DialogContent></Dialog>
-  </Page>;
-}
-
-function Contacts() {
-  const [tab, setTab] = useState("active");
-  return <Page title="Contacts" description="View and manage your WhatsApp contacts">
-    <Tabs value={tab} onValueChange={setTab}><TabsList className="mb-5"><TabsTrigger value="active">Active Contacts</TabsTrigger><TabsTrigger value="opted-out">Opted Out</TabsTrigger></TabsList></Tabs>
-    <SearchToolbar placeholder="Search by name or number..."><div className="w-40"><Choice label="Contact tags" options={["All tags"]} /></div><PendingButton variant="outline">Export</PendingButton></SearchToolbar>
-    <EmptyTable columns={tab === "active" ? ["Name", "Mobile", "Tags", "Messages", "Last Active", "Actions"] : ["Mobile Number", "Opted Out At", "Actions"]} title={tab === "active" ? "No contacts found" : "No opted-out contacts"} icon={BookUser} previewHref={tab === "active" ? `${BASE}/contacts/preview` : undefined} />
-  </Page>;
-}
-
-function Groups() {
-  const [create, setCreate] = useState(false);
-  return <Page title="Groups" description="Organise contacts into groups for targeted messaging">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">Your Groups</h2><Button onClick={() => setCreate(true)}><Plus className="h-4 w-4" />Create Group</Button></div>
-    <SearchToolbar placeholder="Search groups..." /><EmptyTable columns={["Name", "Description", "Contacts", "Status", "Created", "Actions"]} title="No Groups" icon={Users} previewHref={`${BASE}/groups/preview`} />
-    <Dialog open={create} onOpenChange={setCreate}><DialogContent><DialogHeader><DialogTitle>Create Group</DialogTitle><DialogDescription>Set up a contact group. Saving will be available once connected.</DialogDescription></DialogHeader><Field label="Group Name"><Input aria-label="Group Name" placeholder="e.g. Customers" /></Field><Field label="Description"><Textarea aria-label="Group Description" placeholder="Describe this group" /></Field><Field label="Contacts CSV"><Input type="file" accept=".csv" aria-label="Contacts CSV" /></Field><div className="flex justify-end gap-3"><Button variant="outline" onClick={() => setCreate(false)}>Cancel</Button><PendingButton>Create Group</PendingButton></div></DialogContent></Dialog>
-  </Page>;
-}
-
-function Tags() {
-  const [create, setCreate] = useState(false);
-  const [color, setColor] = useState("#3b82f6");
-  return <Page title="Tags" description="Organise contacts into custom tags for targeted messaging">
-    <div className="flex justify-end"><Button onClick={() => setCreate(true)}><Plus className="h-4 w-4" />Create Tag</Button></div>
-    <div className="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]"><Card><CardHeader><CardTitle>Your Tags</CardTitle></CardHeader><CardContent className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground"><Tag className="h-8 w-8 opacity-40" /><p>No tags yet</p></CardContent></Card><EmptyTable columns={["Mobile Number", "Messages", "Last Message", "Last Activity", "Tags", "Actions"]} title="Select a tag to view contacts" icon={Tag} /></div>
-    <Dialog open={create} onOpenChange={setCreate}><DialogContent><DialogHeader><DialogTitle>Create Tag</DialogTitle><DialogDescription>Choose a name and colour. Saving will be available once connected.</DialogDescription></DialogHeader><Field label="Tag Name"><Input aria-label="Tag Name" placeholder="e.g. VIP, Hot Lead" /></Field><Field label="Colour"><div className="flex flex-wrap gap-3">{["#3b82f6", "#22c55e", "#ef4444", "#f97316", "#a855f7", "#ec4899"].map((value) => <button key={value} type="button" aria-label={`Select ${value}`} aria-pressed={color === value} onClick={() => setColor(value)} className={`h-8 w-8 rounded-full border-2 ring-offset-2 ${value === color ? "ring-2 ring-foreground" : ""}`} style={{ backgroundColor: value }} />)}</div></Field><div className="flex justify-end gap-3"><Button variant="outline" onClick={() => setCreate(false)}>Cancel</Button><PendingButton>Create Tag</PendingButton></div></DialogContent></Dialog>
-  </Page>;
-}
 
 function MetaFlows() {
   const [type, setType] = useState("META_FLOW");
@@ -161,19 +127,19 @@ function TopUps() {
   </Page>;
 }
 
-export function TechProviderScreen({ page, initialTab }: { page: string; initialTab?: string }) {
+export function TechProviderScreen({ page, initialTab, campaignId }: { page: string; initialTab?: string; campaignId?: string }) {
   switch (page) {
     case "quickstart": return <Quickstart />;
     case "dashboard": return <Analytics />;
     case "inbox": case "recipients": return <InboxScreen />;
     case "templates": return <TemplatesScreen />;
     case "send": case "bulk": return <Page title="Send Messages" description="Send WhatsApp text, attachments, or approved templates" live><MessageComposer initialTab={page === "bulk" ? "bulk" : initialTab} /></Page>;
-    case "campaigns": return <Campaigns />;
+    case "campaigns": return <CampaignsScreen />;
     case "meta-flows": return <MetaFlows />;
-    case "messages": return <MessageReports />;
-    case "contacts": return <Contacts />;
-    case "tags": return <Tags />;
-    case "groups": return <Groups />;
+    case "messages": return <MessageReports campaignId={campaignId} />;
+    case "contacts": return <ContactsScreen />;
+    case "tags": return <TagsScreen />;
+    case "groups": return <GroupsScreen />;
     case "automations": return <Automations />;
     case "automations/reporting": return <AutomationReporting />;
     case "settings/topups": return <TopUps />;
