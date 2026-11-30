@@ -19,8 +19,17 @@ import { Choice, Field } from "./preview-ui";
 const ready = (connection: TemplateConnection | null) => connection?.status === "ACTIVE" && connection.restart_signup === false;
 type SendError = { message: string; code: string; requestId: string; status: number; phase?: string };
 
-export function SingleMessageComposer({ connectionId, externalId }: { connectionId: string; externalId: string }) {
-  const [draft, setDraft] = useState<MessageDraft>(emptyMessageDraft);
+export function SingleMessageComposer({ connectionId, externalId, conversation, onSend }: {
+  connectionId: string;
+  externalId: string;
+  conversation?: { peer: string; windowOpen: boolean };
+  onSend?: () => void;
+}) {
+  const createDraft = (): MessageDraft => ({
+    ...emptyMessageDraft(),
+    ...(conversation && { to: conversation.peer, kind: conversation.windowOpen ? "text" : "template" }),
+  });
+  const [draft, setDraft] = useState<MessageDraft>(createDraft);
   const [connection, setConnection] = useState<TemplateConnection | null>(null);
   const [checking, setChecking] = useState(true);
   const [connectionRevision, setConnectionRevision] = useState(0);
@@ -44,6 +53,8 @@ export function SingleMessageComposer({ connectionId, externalId }: { connection
   const selected = draft.templateSource === "browse" ? templates.find((item) => templateKey(item) === draft.templateKey) || null : null;
   const requirements = templateRequirements(selected);
   const mediaKind = requiredMediaKind(draft, selected);
+  const windowClosed = conversation?.windowOpen === false;
+  const freeFormBlocked = windowClosed && draft.kind !== "template";
   const native = draft.advanced || draft.templateSource === "manual" || requirements.requiresAdvanced;
   const patch = (values: Partial<MessageDraft>) => setDraft((previous) => ({ ...previous, ...values }));
 
@@ -124,7 +135,7 @@ export function SingleMessageComposer({ connectionId, externalId }: { connection
   };
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (lock.current || unknown || receipt || retryAt || checking || !ready(connection) || (draft.kind === "template" && draft.templateSource === "browse" && templatesLoading)) return;
+    if (lock.current || unknown || receipt || retryAt || checking || freeFormBlocked || !ready(connection) || (draft.kind === "template" && draft.templateSource === "browse" && templatesLoading)) return;
     try { validateMessageDraft(draft, selected, file); }
     catch (reason) { applyError(reason); return; }
     lock.current = true;
@@ -133,6 +144,7 @@ export function SingleMessageComposer({ connectionId, externalId }: { connection
     const signal = (timeout = 35000) => AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
     const current = () => mounted.current && !controller.signal.aborted && window.localStorage.getItem("selectedAccountId") === externalId;
     setStage("checking"); setError(null);
+    let submitted = false;
     try {
       const latest = await fetchTemplateConnection(connectionId, signal());
       if (!current()) return;
@@ -149,14 +161,19 @@ export function SingleMessageComposer({ connectionId, externalId }: { connection
       const payload = buildMessagePayload(draft, selected, file, uploaded?.secure_url);
       if (!current()) return;
       setStage("sending");
-      const result = await sendTechProviderMessage(connectionId, payload, signal());
+      submitted = true;
+      const result = await sendTechProviderMessage(connectionId, payload, signal(), conversation?.peer);
       if (current()) setReceipt(result);
     } catch (reason) { if (current()) applyError(reason); }
-    finally { lock.current = false; if (mounted.current) setStage(""); }
+    finally {
+      lock.current = false;
+      if (mounted.current) setStage("");
+      if (submitted && current()) onSend?.();
+    }
   };
   const reset = () => {
     if (lock.current) return;
-    setDraft(emptyMessageDraft()); clearAttachment(); setReceipt(null); setUnknown(false); setError(null);
+    setDraft(createDraft()); clearAttachment(); setReceipt(null); setUnknown(false); setError(null);
   };
 
   let previewUrl = "";
@@ -173,12 +190,12 @@ export function SingleMessageComposer({ connectionId, externalId }: { connection
 
   return <div className="space-y-6">
     <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 text-sm"><p>{checking ? "Checking WhatsApp connection…" : ready(connection) ? "WhatsApp connection is ready to send." : "This connection cannot send messages. Check its status or complete onboarding."}</p><div className="flex gap-3"><Button type="button" variant="outline" size="sm" disabled={Boolean(stage || checking || retryAt)} onClick={() => { setConnectionRevision((value) => value + 1); }}>Check connection</Button>{!checking && !ready(connection) && <Button asChild variant="outline" size="sm"><Link href={`${TECH_PROVIDER_BASE}/embedded-signup`}>Open Embedded Signup</Link></Button>}</div></div>
-    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+    <div className={conversation ? "space-y-5" : "grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]"}>
       <form className="space-y-5" onSubmit={(event) => { void send(event); }}>
-        <Card><CardHeader><CardTitle>Send Message</CardTitle><CardDescription>Send one message to one WhatsApp recipient</CardDescription></CardHeader><CardContent className="space-y-5">
+        <Card><CardHeader><CardTitle>{conversation ? "Reply" : "Send Message"}</CardTitle>{!conversation && <CardDescription>Send one message to one WhatsApp recipient</CardDescription>}</CardHeader><CardContent className="space-y-5">
           <fieldset disabled={locked} className="min-w-0 space-y-5">
-            <Field label="Recipient Phone Number" hint="7–15 digits including country code; an optional leading + is accepted."><Input aria-label="Recipient Phone Number" type="tel" placeholder="+254712345678" value={draft.to} onChange={(event) => patch({ to: event.target.value })} /></Field>
-            <Tabs value={draft.kind} onValueChange={changeType}><TabsList className="flex h-auto w-full flex-wrap">{["text", "image", "video", "document", "template"].map((type) => <TabsTrigger key={type} value={type} disabled={locked} className="flex-1 capitalize">{type}</TabsTrigger>)}</TabsList></Tabs>
+            {!conversation && <Field label="Recipient Phone Number" hint="7–15 digits including country code; an optional leading + is accepted."><Input aria-label="Recipient Phone Number" type="tel" placeholder="+254712345678" value={draft.to} onChange={(event) => patch({ to: event.target.value })} /></Field>}
+            <Tabs value={draft.kind} onValueChange={changeType}><TabsList className="flex h-auto w-full flex-wrap">{["text", "image", "video", "document", "template"].map((type) => <TabsTrigger key={type} value={type} disabled={locked || (windowClosed && type !== "template")} className="flex-1 capitalize">{type}</TabsTrigger>)}</TabsList></Tabs>
             {draft.kind === "text" && <><Field label="Message" hint={`${Array.from(draft.body).length}/4096 characters`}><Textarea aria-label="Message" rows={6} value={draft.body} onChange={(event) => patch({ body: event.target.value })} placeholder="Type your WhatsApp message..." /></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.previewUrl} onChange={(event) => patch({ previewUrl: event.target.checked })} />Request link preview</label></>}
             {draft.kind === "template" && <div className="space-y-4">
               <Field label="Template source"><Choice label="Template source" value={draft.templateSource} options={["browse", "manual"]} onChange={(value) => { patch({ templateSource: value as "browse" | "manual", templateKey: "", values: {}, nativeComponents: "" }); clearAttachment(); }} /></Field>
@@ -191,17 +208,17 @@ export function SingleMessageComposer({ connectionId, externalId }: { connection
               {mediaKind === "document" && draft.mediaSource !== "file" && <Field label="Document filename (optional)"><Input aria-label="Document filename" value={draft.filename} onChange={(event) => patch({ filename: event.target.value })} /></Field>}
               {draft.kind !== "template" && <Field label="Caption (optional)" hint={`${Array.from(draft.caption).length}/1024 characters`}><Textarea aria-label="Caption" value={draft.caption} onChange={(event) => patch({ caption: event.target.value })} /></Field>}
             </div>}
-            <Field label="Reply to message ID (optional)"><Input aria-label="Reply message ID" placeholder="wamid.ORIGINAL_MESSAGE_ID" value={draft.replyTo} onChange={(event) => patch({ replyTo: event.target.value })} /></Field>
+            {!conversation && <Field label="Reply to message ID (optional)"><Input aria-label="Reply message ID" placeholder="wamid.ORIGINAL_MESSAGE_ID" value={draft.replyTo} onChange={(event) => patch({ replyTo: event.target.value })} /></Field>}
           </fieldset>
-          {draft.kind !== "template" && <p className="text-sm text-muted-foreground">Free-form messages require an open 24-hour customer service window. Outside that window, use an approved template.</p>}
+          {windowClosed ? <p className="text-sm text-muted-foreground">Send an approved template to reach this contact outside the 24-hour reply window.</p> : !conversation && draft.kind !== "template" && <p className="text-sm text-muted-foreground">Free-form messages require an open 24-hour customer service window. Outside that window, use an approved template.</p>}
           {error && <div role="alert" className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm"><p>{error.phase === "upload" ? "Attachment upload failed: " : ""}{error.message}</p>{error.code && <p className="text-xs">Code: {error.code}</p>}{error.requestId && <p className="break-all text-xs">Request ID: {error.requestId}</p>}{error.status === 401 && <Link href="/signin" className="underline">Sign in again</Link>}{error.code === "CUSTOMER_SERVICE_WINDOW_CLOSED" && <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => changeType("template")}>Use an approved template</Button>}{error.code === "PERMISSION_REQUIRED" && <p>Resolve this WhatsApp account&apos;s permissions through onboarding. File uploads also need template-write access.</p>}</div>}
           {retryAt > 0 && <p role="status" className="text-sm text-muted-foreground">The service is rate limited. Please wait before retrying.</p>}
-          {unknown && <div role="status" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><p className="font-medium">Send outcome unknown</p><p>The message may already have been sent. Resolve the outcome outside this app before deciding to retry. There is no delivery-status lookup here.</p><Button type="button" variant="outline" disabled={Boolean(stage || retryAt)} onClick={() => { setUnknown(false); setError(null); }}>Outcome resolved — unlock draft</Button></div>}
+          {unknown && <div role="status" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><p className="font-medium">Send outcome unknown</p><p>The message may already have been sent. Check the conversation or Message Reports for a delivery update before deciding to retry.</p><Button type="button" variant="outline" disabled={Boolean(stage || retryAt)} onClick={() => { setUnknown(false); setError(null); }}>Outcome resolved — unlock draft</Button></div>}
           {receipt && <div role="status" className="space-y-3 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-950"><p className="font-medium">Accepted by WhatsApp</p><p className="break-all">Message ID: {receipt.id}</p>{receipt.requestId && <p className="break-all text-xs">Request ID: {receipt.requestId}</p>}<p>Acceptance does not confirm delivery or read status.</p><Button type="button" variant="outline" onClick={reset}>Compose another message</Button></div>}
-          <Button type="submit" disabled={locked || checking || !ready(connection) || Boolean(retryAt) || (draft.kind === "template" && draft.templateSource === "browse" && templatesLoading)}>{stage ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{stage === "uploading" ? "Uploading…" : stage === "sending" ? "Sending…" : stage === "checking" ? "Checking connection…" : "Send Message"}</Button>
+          <Button type="submit" disabled={locked || checking || freeFormBlocked || !ready(connection) || Boolean(retryAt) || (draft.kind === "template" && draft.templateSource === "browse" && templatesLoading)}>{stage ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{stage === "uploading" ? "Uploading…" : stage === "sending" ? "Sending…" : stage === "checking" ? "Checking connection…" : "Send Message"}</Button>
         </CardContent></Card>
       </form>
-      <Card className="xl:sticky xl:top-6"><CardHeader><CardTitle>Message Preview</CardTitle><CardDescription>{draft.kind === "template" && native ? "Native parameters are validated by Meta; this preview may omit advanced content." : "Review your message before sending."}</CardDescription></CardHeader><CardContent><WhatsAppPreview template={preview} chatOnly />{file && <p className="mt-3 break-all text-xs text-muted-foreground">{file.name}</p>}</CardContent></Card>
+      {!conversation && <Card className="xl:sticky xl:top-6"><CardHeader><CardTitle>Message Preview</CardTitle><CardDescription>{draft.kind === "template" && native ? "Native parameters are validated by Meta; this preview may omit advanced content." : "Review your message before sending."}</CardDescription></CardHeader><CardContent><WhatsAppPreview template={preview} chatOnly />{file && <p className="mt-3 break-all text-xs text-muted-foreground">{file.name}</p>}</CardContent></Card>}
     </div>
   </div>;
 }

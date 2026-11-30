@@ -30,7 +30,7 @@ async function post(url: string, contentType: string, body: BodyInit, phase: "up
   if (!response.ok) {
     const retry = response.headers.get("retry-after");
     const retryAfterMs = retry ? (/^\d+$/.test(retry) ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now())) : 0;
-    throw new MessageApiError(result?.error?.message || `${phase === "send" ? "Send" : "Attachment upload"} failed (status ${response.status}).`, phase, result?.error?.code || "", response.status, result?.request_id || response.headers.get("x-request-id") || "", phase === "send" && (result?.error?.code === "MESSAGE_OUTCOME_UNKNOWN" || response.status >= 500), retryAfterMs);
+    throw new MessageApiError(result?.error?.message || `${phase === "send" ? "Send" : "Attachment upload"} failed (status ${response.status}).`, phase, result?.error?.code || "", response.status, result?.request_id || response.headers.get("x-request-id") || "", phase === "send" && (result?.error?.code === "MESSAGE_OUTCOME_UNKNOWN" || (response.status >= 500 && result?.error?.code !== "MESSAGE_HISTORY_UNAVAILABLE")), retryAfterMs);
   }
   return { result, requestId: response.headers.get("x-request-id") || "" };
 }
@@ -46,8 +46,9 @@ export async function uploadMessageAsset(connectionId: string, file: File, signa
   return result.asset;
 }
 
-export async function sendTechProviderMessage(connectionId: string, payload: MessagePayload, signal?: AbortSignal): Promise<MessageReceipt> {
-  const url = connectionUrl(connectionId, payload.template ? "/messages/template" : "/messages");
+export async function sendTechProviderMessage(connectionId: string, payload: MessagePayload, signal?: AbortSignal, conversationPeer?: string): Promise<MessageReceipt> {
+  const base = conversationPeer ? `/conversations/${encodeURIComponent(conversationPeer)}/replies` : "/messages";
+  const url = connectionUrl(connectionId, payload.template ? `${base}/template` : base);
   const body = JSON.stringify(payload);
   if (new Blob([body]).size > 1048576) throw new Error("Message JSON must be no larger than 1 MiB.");
   const { result, requestId } = await post(url, "application/json", body, "send", signal);
