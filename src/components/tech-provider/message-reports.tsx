@@ -15,18 +15,19 @@ const emptyFilters = { search: "", recipient: "", from: "", to: "", direction: "
 const statusOptions = ["received", "pending", "accepted", "sent", "delivered", "read", "failed", "skipped", "unknown"];
 const selectStyle = "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
 
-export function MessageReports() {
+export function MessageReports({ campaignId = "" }: { campaignId?: string }) {
   return <>
     <TechProviderHeader title="Message Reports" description="View sent and received messages and check delivery outcomes" />
     <div className="p-4 sm:p-6">
-      <HistoryWorkspace>{(connectionId) => <Reports key={connectionId} connectionId={connectionId} />}</HistoryWorkspace>
+      <HistoryWorkspace>{(connectionId) => <Reports key={connectionId} connectionId={connectionId} campaignId={campaignId} />}</HistoryWorkspace>
     </div>
   </>;
 }
 
-function Reports({ connectionId }: { connectionId: string }) {
-  const [draft, setDraft] = useState(emptyFilters);
-  const [filters, setFilters] = useState(emptyFilters);
+function Reports({ connectionId, campaignId }: { connectionId: string; campaignId: string }) {
+  const initialFilters = { ...emptyFilters, campaign_id: campaignId };
+  const [draft, setDraft] = useState(initialFilters);
+  const [filters, setFilters] = useState(initialFilters);
   const [cursors, setCursors] = useState<string[]>([]);
   const [filterError, setFilterError] = useState("");
   const [selected, setSelected] = useState("");

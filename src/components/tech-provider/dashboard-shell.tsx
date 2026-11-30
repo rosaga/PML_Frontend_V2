@@ -17,13 +17,14 @@ import { useTechProviderAccount } from "@/lib/tech-provider/use-account";
 import type { TechProviderAccount } from "@/lib/tech-provider/account-api";
 
 const WorkspaceContext = createContext<{
+  organizationId: string;
   account: TechProviderAccount | null;
   accountLoading: boolean;
   accountError: string;
   refreshAccount: () => void;
   connected: boolean;
   markConnected: () => void;
-}>({ account: null, accountLoading: true, accountError: "", refreshAccount: () => {}, connected: false, markConnected: () => {} });
+}>({ organizationId: "", account: null, accountLoading: true, accountError: "", refreshAccount: () => {}, connected: false, markConnected: () => {} });
 export const useTechProviderWorkspace = () => useContext(WorkspaceContext);
 
 // Deliberately independent of Bulk WhatsApp's account, polling and WebSocket providers.
@@ -56,7 +57,7 @@ export function TechProviderShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setMobileOpen(false);
-    const activeGroup = navigationGroups.find((group) => group.items.some((item) => pathname === `${BASE}/${item.path}`));
+    const activeGroup = navigationGroups.find((group) => group.items.some((item) => (pathname === `${BASE}/${item.path}` || pathname.startsWith(`${BASE}/${item.path}/`))));
     if (activeGroup) setExpanded((previous) => ({ ...previous, [activeGroup.label]: true }));
   }, [pathname]);
 
@@ -87,7 +88,7 @@ export function TechProviderShell({ children }: { children: ReactNode }) {
   const quickstartActive = pathname === BASE || pathname === `${BASE}/quickstart`;
 
   return (
-    <WorkspaceContext.Provider key={organizationId} value={{ ...accountState, connected, markConnected: accountState.refreshAccount }}>
+    <WorkspaceContext.Provider key={organizationId} value={{ ...accountState, organizationId, connected, markConnected: accountState.refreshAccount }}>
       <div className="min-h-screen bg-background">
         {mobileOpen && <button aria-label="Close navigation" className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setMobileOpen(false)} />}
         <aside aria-label="Tech Provider navigation" className={cn("fixed left-0 top-0 z-50 h-dvh w-64 border-r border-border bg-sidebar shadow-lg transition-transform duration-300 lg:translate-x-0", mobileOpen ? "translate-x-0" : "-translate-x-full")}>
@@ -105,14 +106,14 @@ export function TechProviderShell({ children }: { children: ReactNode }) {
               <Link href={`${BASE}/inbox`} className={linkClass(pathname === `${BASE}/inbox` || pathname.startsWith(`${BASE}/inbox/`))}><Inbox className="h-5 w-5" />Inbox</Link>
               <Link href={`${BASE}/dashboard`} className={linkClass(pathname === `${BASE}/dashboard`)}><BarChart3 className="h-5 w-5" />Analytics</Link>
               {navigationGroups.map((group) => {
-                const active = group.items.some((item) => pathname === `${BASE}/${item.path}`);
+                const active = group.items.some((item) => (pathname === `${BASE}/${item.path}` || pathname.startsWith(`${BASE}/${item.path}/`)));
                 const open = Boolean(expanded[group.label]);
                 return <div key={group.label}>
                   <button type="button" aria-expanded={open} aria-controls={`tech-nav-${group.label.replaceAll(" ", "-")}`} onClick={() => setExpanded((previous) => ({ ...previous, [group.label]: !open }))} className={cn(linkClass(active), "w-full")}>
                     <group.icon className="h-5 w-5" /><span className="flex-1 text-left">{group.label}</span><ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
                   </button>
                   {open && <div id={`tech-nav-${group.label.replaceAll(" ", "-")}`} className="ml-4 mt-1 space-y-1 border-l border-border pl-3">
-                    {group.items.map((item) => <Link key={item.path} href={`${BASE}/${item.path}`} aria-current={pathname === `${BASE}/${item.path}` ? "page" : undefined} className={linkClass(pathname === `${BASE}/${item.path}`)}><item.icon className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 break-words">{item.name}</span></Link>)}
+                    {group.items.map((item) => <Link key={item.path} href={`${BASE}/${item.path}`} aria-current={pathname === `${BASE}/${item.path}` ? "page" : undefined} className={linkClass((pathname === `${BASE}/${item.path}` || pathname.startsWith(`${BASE}/${item.path}/`)))}><item.icon className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 break-words">{item.name}</span></Link>)}
                   </div>}
                 </div>;
               })}

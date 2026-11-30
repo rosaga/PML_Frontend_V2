@@ -52,6 +52,12 @@ function accessToken() {
   return token;
 }
 
+export class HistoryAPIError extends Error {
+  constructor(message: string, public status: number, public code: string) {
+    super(message);
+  }
+}
+
 async function historyRequest(connectionId: string, path: string, signal: AbortSignal, body?: object) {
   const token = accessToken();
   const url = `${TECH_PROVIDER_API_BASE_URL}/api/v2/meta/connections/${encodeURIComponent(connectionId)}${path}`;
@@ -67,13 +73,18 @@ async function historyRequest(connectionId: string, path: string, signal: AbortS
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new Error(error?.error?.message || `WhatsApp history is unavailable (status ${response.status}).`);
+    throw new HistoryAPIError(error?.error?.message || `WhatsApp request failed (status ${response.status}).`, response.status, error?.error?.code || "");
   }
   return response;
 }
 
 export async function getHistory<T>(connectionId: string, path: string, signal: AbortSignal): Promise<T> {
   return (await historyRequest(connectionId, path, signal)).json();
+}
+
+export async function postHistory<T>(connectionId: string, path: string, body: object, signal: AbortSignal): Promise<T> {
+  const response = await historyRequest(connectionId, path, signal, body);
+  return response.status === 204 ? undefined as T : response.json();
 }
 
 export async function markInboxRead(connectionId: string, peer: string, ids: string[], signal: AbortSignal) {
