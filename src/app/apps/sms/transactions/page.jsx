@@ -5,6 +5,7 @@ import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import { format, parseISO } from "date-fns";
 
 import { getSmsPayments } from "@/app/api/actions/payments/payments";
+import { filterSmsPayments, getAllSmsPayments, smsPaymentError } from "@/app/api/actions/payments/sms";
 import PeakSearch from "@/components/search/search";
 import DownloadAllButton from "@/components/button/DownloadAllButton";
 
@@ -24,9 +25,14 @@ export default function SmsPaymentsPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState({});
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
 
   const columns = [
     { field: "id", headerName: "Payment ID", flex: 1, minWidth: 110 },
+    { field: "request_id", headerName: "Reference", flex: 1, minWidth: 240 },
+    { field: "package", headerName: "Package", flex: 1, minWidth: 160 },
+    { field: "units", headerName: "SMS Units", flex: 1, minWidth: 110 },
 
     { field: "created_at", headerName: "Created At", flex: 1, minWidth:150,
         valueFormatter: (params) => {
@@ -49,7 +55,7 @@ export default function SmsPaymentsPage() {
         return <span style={{ color }}>{value}</span>;
       },
     },
-    { field: "amount", headerName: "Amount", flex: 1, minWidth: 100 },
+    { field: "amount", headerName: "Amount (KES)", flex: 1, minWidth: 130 },
 
     { field: "msisdn", headerName: "Phone", flex: 1, minWidth: 100 },
     // {
@@ -90,45 +96,57 @@ export default function SmsPaymentsPage() {
     { value: "gte__amount", label: "Amount ≥" },
   ];
 
-  const fetchPayments = async () => {
-    setLoading(true);
-    const res = await getSmsPayments(
-      org_id,
-      pageInfo.page + 1,
-      pageInfo.pageSize,
-      {
-        ...search,
-        order_by: "created_at",
-        order: "desc",
-      }
-    );
-    if (!res.errors) {
-      setPayments(res.data);
-      setTotal(res.count);
-    }
-    setLoading(false);
-  };
-
   const fetchAllPayments = async () => {
-    const res = await getSmsPayments(org_id, 1, total, {
-      ...search,
-      order__created_at: "desc",
-    });
-    if (res.errors) return [];
-    return res.data.map((p) => ({
+    try {
+      const rows = filterSmsPayments(await getAllSmsPayments(org_id), search);
+      return rows.map((p) => ({
       "Payment ID": p.id,
+      Reference: p.request_id,
       "Date Created": p.created_at,
       Package: p.package,
+      "SMS Units": p.units,
       Amount: p.amount,
       msisdn: p.msisdn,
       Status: p.status,
       "Status Description": p.status_desc,
-    }));
+      }));
+    } catch (failure) {
+      setError(smsPaymentError(failure));
+      return [];
+    }
   };
 
   useEffect(() => {
-    if (org_id) fetchPayments();
-  }, [org_id, pageInfo, search]);
+    const controller = new AbortController();
+    if (!org_id) {
+      setError("Select an account to view payment history.");
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError("");
+    getSmsPayments(org_id, pageInfo.page + 1, pageInfo.pageSize, search, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.errors) {
+          setError(res.errors._error);
+          setPayments([]);
+          setTotal(0);
+        } else {
+          setPayments(res.data);
+          setTotal(res.count);
+        }
+      })
+      .catch((failure) => { if (!controller.signal.aborted) setError(smsPaymentError(failure)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [org_id, pageInfo, search, refresh]);
+
+  useEffect(() => {
+    const update = () => setRefresh((value) => value + 1);
+    window.addEventListener("sms-payment-updated", update);
+    return () => window.removeEventListener("sms-payment-updated", update);
+  }, []);
 
   return (
     <div className="lg:ml-64 p-4">
@@ -139,11 +157,13 @@ export default function SmsPaymentsPage() {
           <PeakSearch
             filterOptions={filterOptions}
             selectedFilter=""
-            onSearch={(filter, value) => setSearch({ [filter]: value })}
-            onClearSearch={() => setSearch({})}
+            onSearch={(filter, value) => { setPageInfo((value) => ({ ...value, page: 0 })); setSearch({ [filter]: value }); }}
+            onClearSearch={() => { setPageInfo((value) => ({ ...value, page: 0 })); setSearch({}); }}
           />
         </div>
       </div>
+
+      {error && <div role="alert" className="mt-4 flex items-center justify-between gap-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"><p>{error}</p><button type="button" onClick={() => setRefresh((value) => value + 1)} className="shrink-0 font-medium underline">Try again</button></div>}
 
       {/* DataGrid */}
       <div className="mt-4" style={{ width: "100%" }}>
