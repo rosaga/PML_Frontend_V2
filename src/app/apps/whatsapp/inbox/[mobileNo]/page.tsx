@@ -4,7 +4,8 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } fr
 import { fetchMessageList } from "@/lib/whatsapp/message-list-api";
 import { useParams, useRouter } from "next/navigation";
 import { useConfig } from "@/lib/whatsapp/config-context";
-import { sendMessage, type MessagePayload } from "@/lib/whatsapp/whatsapp-api";
+import { getSendFeedback, sendMessage } from "@/lib/whatsapp/peakdata-messages-api";
+import type { MessagePayload } from "@/lib/whatsapp/whatsapp-api";
 import { DashboardLayout } from "@/components/whatsapp/dashboard/layout";
 import { Card } from "@/components/whatsapp/ui/card";
 import { Input } from "@/components/whatsapp/ui/input";
@@ -74,7 +75,7 @@ export default function InboxChatPage() {
   const params = useParams();
   const router = useRouter();
   const { toast } = useToast();
-  const { config, isConfigured, organizationId, organizationExternalId, pmlOrganizationId, isLoading: contextLoading } = useConfig();
+  const { organizationId, organizationExternalId, pmlOrganizationId, isLoading: contextLoading } = useConfig();
   const { refreshUnreadCount } = useMessageNotification();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -467,10 +468,6 @@ export default function InboxChatPage() {
       if (!effectiveOrganizationId) {
         throw new Error("Organization ID not found. Please configure it in Settings.");
       }
-      if (!isConfigured) {
-        throw new Error("Please configure your API settings first.");
-      }
-
       let payload: MessagePayload;
       if (mediaAttachment) {
         payload = {
@@ -497,19 +494,21 @@ export default function InboxChatPage() {
         };
       }
 
-      const result = await sendMessage(config, payload, { organizationId: effectiveOrganizationId });
+      const result = await sendMessage(effectiveOrganizationId, payload);
 
-      if (result.success) {
-        toast({ title: "Message sent", description: "Your message has been sent successfully" });
-        setMessageText("");
-        setMediaAttachment(null);
-        setTimeout(() => {
-          fetchMessages();
-          loadSidebarFromCache();
-        }, 1000);
-      } else {
+      if (result.success || result.data?.record_id) {
+        void fetchMessages();
+        void loadSidebarFromCache().catch((error) => {
+          setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
+        });
+      }
+      if (!result.success) {
         throw new Error(result.error || "Failed to send message");
       }
+
+      toast(getSendFeedback(result.data));
+      setMessageText("");
+      setMediaAttachment(null);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Failed to send message";
       toast({ title: "Error", description: msg, variant: "destructive" });
@@ -545,6 +544,9 @@ export default function InboxChatPage() {
       case "READ": return <CheckCheck className="h-3 w-3 text-blue-500" />;
       case "DELIVERED": return <CheckCheck className="h-3 w-3 text-gray-500" />;
       case "SENT": return <Check className="h-3 w-3 text-gray-500" />;
+      case "QUEUED": return <span className="text-xs text-gray-500">Queued</span>;
+      case "UNKNOWN": return <span className="text-xs text-amber-700">Send unconfirmed</span>;
+      case "SKIPPED": return <span className="text-xs text-gray-500">Skipped</span>;
       default: return <Check className="h-3 w-3 text-gray-400" />;
     }
   };
@@ -803,9 +805,13 @@ export default function InboxChatPage() {
                       const msgType = message.type?.toUpperCase() ?? "";
                       const catalogueOrder = getCatalogueOrder(message.metadata);
 
-                      // Extract image URL: inbound MEDIARESPONSE/IMAGERESPONSE has it as content directly;
-                      // outbound image messages are stored as "Image:\n<url>" by the backend.
+                      // PeakData stores outbound attachment URLs in metadata. Older replies embed them in content.
+                      const media = isOutgoing && msgType === "MEDIARESPONSE" ? message.metadata : null;
+                      const mediaUrl = typeof media?.media_url === "string" && /^https?:\/\//i.test(media.media_url)
+                        ? media.media_url
+                        : null;
                       const imageUrl = (() => {
+                        if (media?.media_type) return media.media_type === "image" ? mediaUrl : null;
                         if (!message.content) return null;
                         if (msgType === "MEDIARESPONSE" || msgType === "IMAGERESPONSE") return message.content;
                         if (msgType === "IMAGE" || message.content.match(/^Image:\s*https?:\/\//i)) {
@@ -816,6 +822,7 @@ export default function InboxChatPage() {
                       })();
 
                       const documentUrl = (() => {
+                        if (media?.media_type) return media.media_type === "document" ? mediaUrl : null;
                         if (!message.content || imageUrl) return null;
                         if (msgType === "DOCUMENT" || message.content.match(/^Document:\s*https?:\/\//i)) {
                           const m = message.content.match(/https?:\/\/\S+/);
@@ -861,7 +868,9 @@ export default function InboxChatPage() {
                               >
                                 <FileText className="h-8 w-8 shrink-0 text-red-500" />
                                 <div className="min-w-0">
-                                  <p className="text-sm font-medium truncate">Document</p>
+                                  <p className="text-sm font-medium truncate">
+                                    {typeof media?.filename === "string" ? media.filename : "Document"}
+                                  </p>
                                   <p className="text-xs text-gray-500">Tap to open</p>
                                 </div>
                               </a>
@@ -869,6 +878,10 @@ export default function InboxChatPage() {
                               <p className="text-sm whitespace-pre-wrap px-4 py-2">
                                 {message.content || `[${message.type}]`}
                               </p>
+                            )}
+
+                            {(imageUrl || documentUrl) && typeof media?.caption === "string" && media.caption && (
+                              <p className="text-sm whitespace-pre-wrap px-4 py-2">{media.caption}</p>
                             )}
 
                             {isFailed && message.error_description && (
