@@ -1,10 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useConfig } from "@/lib/whatsapp/config-context";
 import { useFlows } from "@/lib/whatsapp/use-flows";
 import { useToast } from "@/hooks/whatsapp/use-toast";
-import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
+import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
 import { getMetaFlows, type MetaFlow } from "@/lib/whatsapp/meta-flows-api";
 import { Button } from "@/components/whatsapp/ui/button";
 import { ArrowLeft, Save } from "lucide-react";
@@ -16,6 +15,8 @@ import { isTerminalNodeType } from "./flow-types";
 import { removeRouteOption, validateFlowGraph } from "./flow-validation";
 
 interface FlowEditorProps {
+  organizationExternalId: string;
+  metaFlowsOrganizationId: string;
   flowId?: number;
   onBack: () => void;
   initialTemplateNodes?: FlowNode[];
@@ -59,11 +60,9 @@ function buildEdgesFromNodes(nodeList: FlowNode[]): Edge[] {
   return result;
 }
 
-export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEditorProps) {
-  const { organizationExternalId, organizationId } = useConfig();
+export function FlowEditor({ organizationExternalId, metaFlowsOrganizationId, flowId, onBack, initialTemplateNodes = [] }: FlowEditorProps) {
   const { flows } = useFlows(organizationExternalId);
   const { toast } = useToast();
-  const effectiveOrganizationId = organizationExternalId || organizationId;
   const [metaFlows, setMetaFlows] = useState<MetaFlow[]>([]);
 
   const [flow, setFlow] = useState({
@@ -114,9 +113,9 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
   }, [organizationExternalId, flowId]);
 
   useEffect(() => {
-    if (!effectiveOrganizationId) return;
+    if (!metaFlowsOrganizationId) return;
     const fetchMetaFlowsData = async () => {
-      const result = await getMetaFlows(effectiveOrganizationId);
+      const result = await getMetaFlows(metaFlowsOrganizationId);
       if (result.success && result.data) {
         setMetaFlows(result.data.data.filter((metaFlow) => {
           const status = metaFlow.status?.toUpperCase();
@@ -125,7 +124,7 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
       }
     };
     fetchMetaFlowsData();
-  }, [effectiveOrganizationId]);
+  }, [metaFlowsOrganizationId]);
 
   const fetchFlow = async () => {
     if (!flowId) return;
@@ -133,7 +132,7 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
       setLoading(true);
 
       // Use list endpoint with eq__id — no single-flow endpoint exists
-      const flowResponse = await fetch(`${FLOWBOT_BASE_URL}/flows?eq__id=${flowId}`, { headers: flowbotHeaders });
+      const flowResponse = await requestFlowbot(`/flows?eq__id=${flowId}`);
       if (!flowResponse.ok) throw new Error(`Flow fetch failed: ${flowResponse.status}`);
       const flowData = await flowResponse.json();
       const flowItem = (flowData.results || [])[0];
@@ -150,7 +149,7 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
       // created and the API will return empty; template nodes are already in state.
       if (initialTemplateNodes.length === 0) {
         try {
-          const nodesResponse = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/linked-nodes`, { headers: flowbotHeaders });
+          const nodesResponse = await requestFlowbot(`/flows/${flowId}/linked-nodes`);
           if (nodesResponse.ok) {
             const nodesData = await nodesResponse.json();
             const nodeList: FlowNode[] = nodesData.nodes || nodesData || [];
@@ -272,9 +271,8 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
           return isApiId ? { ...base, id: Number(n.id) } : base;
         });
 
-        const batchResponse = await fetch(`${FLOWBOT_BASE_URL}/nodes/batch`, {
+        const batchResponse = await requestFlowbot("/nodes/batch", {
           method: "POST",
-          headers: flowbotHeaders,
           body: JSON.stringify({ flow_id: fid, nodes: nodesPayload }),
         });
         if (!batchResponse.ok) {

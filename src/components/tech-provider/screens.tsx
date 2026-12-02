@@ -7,9 +7,9 @@ import { GroupsScreen } from "./group-screens";
 import { InboxScreen } from "./inbox-screen";
 import { MessageReports } from "./message-reports";
 import {
-  ArrowLeft, ArrowRight, BarChart3, CheckCheck, CircleAlert, ClipboardList,
-  GitBranch, MessageSquare, Plus, Send, Settings,
-  Users, Wallet, Zap,
+  ArrowRight,
+  MessageSquare, Plus, Send, Settings,
+  Wallet, Zap,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/whatsapp/ui/card";
 import { Button } from "@/components/whatsapp/ui/button";
@@ -21,12 +21,16 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/whatsapp/ui/accordion";
 import { TechProviderHeader, useTechProviderWorkspace } from "./dashboard-shell";
 import { quickstartFeatures, TECH_PROVIDER_BASE as BASE } from "./navigation";
-import { Choice, EmptyTable, Field, PendingButton, PreviewNotice, SearchToolbar } from "./preview-ui";
+import { EmptyTable, Field, PendingButton, PreviewNotice } from "./preview-ui";
 import { TemplatesScreen } from "./templates-screen";
 import { AccountDetails } from "./account-details";
+import { AnalyticsScreen } from "./analytics-screen";
 import { MessageComposer } from "./message-composer";
 import { CampaignsScreen } from "./campaign-screens";
-import { AutomationEditor } from "./automation-editor";
+import { AutomationsLayout } from "@/components/whatsapp/automations/automations-layout";
+import { ReportingLayout } from "@/components/whatsapp/automations/reporting-layout";
+import { Toaster } from "@/components/whatsapp/ui/toaster";
+import { MetaFlowsWorkspace } from "@/components/whatsapp/meta-flows/meta-flows-workspace";
 
 function Page({ title, description, children, live = false }: { title: string; description: string; children: ReactNode; live?: boolean }) {
   return <><TechProviderHeader title={title} description={description} /><div className="space-y-6 p-4 sm:p-6">{!live && <PreviewNotice />}{children}</div></>;
@@ -51,59 +55,30 @@ function Quickstart() {
   </Page>;
 }
 
-function Analytics() {
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const cards = [
-    { label: "Balance", sub: "Available balance", icon: Wallet, color: "border-l-amber-500 text-amber-600 bg-amber-50" },
-    { label: "Total Sent", sub: "Outbound messages", icon: Send, color: "border-l-blue-500 text-blue-600 bg-blue-50" },
-    { label: "Total Received", sub: "Inbound messages", icon: MessageSquare, color: "border-l-purple-500 text-purple-600 bg-purple-50" },
-    { label: "Success Rate", sub: "Message delivery", icon: CheckCheck, color: "border-l-green-500 text-green-600 bg-green-50" },
-    { label: "Failed", sub: "Failed messages", icon: CircleAlert, color: "border-l-red-500 text-red-600 bg-red-50" },
-  ];
-  return <Page title="Message Analytics" description="WhatsApp message statistics with advanced filtering">
-    <div className="flex flex-wrap items-center gap-3"><Input className="w-auto max-w-full" type="datetime-local" aria-label="Analytics start date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /><span className="text-muted-foreground">to</span><Input className="w-auto max-w-full" type="datetime-local" aria-label="Analytics end date" value={endDate} onChange={(event) => setEndDate(event.target.value)} /><PendingButton>Apply</PendingButton><Button variant="ghost" onClick={() => { setStartDate(""); setEndDate(""); }}>Clear</Button></div>
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">{cards.map((card) => <Card key={card.label} className={`border-l-4 bg-card shadow-md ${card.color.split(" ")[0]}`}><CardContent className="flex items-center justify-between gap-3"><div><p className="mb-2 text-sm font-medium text-muted-foreground">{card.label}</p><p className={`text-3xl font-bold ${card.color.split(" ")[1]}`}>—</p><p className="mt-1 text-xs text-muted-foreground">{card.sub}</p></div><div className={`rounded-full p-3 ${card.color.split(" ").slice(1).join(" ")}`}><card.icon className="h-6 w-6" /></div></CardContent></Card>)}</div>
-    <div className="grid gap-6 lg:grid-cols-2"><Card><CardHeader><CardTitle>Status Breakdown</CardTitle><CardDescription>Detailed message count by status</CardDescription></CardHeader><CardContent className="space-y-3">{["Sent", "Delivered", "Read", "Queued", "Failed"].map((status, index) => <div key={status} className={`flex justify-between rounded-lg border p-3 text-sm ${["border-blue-200 bg-blue-50", "border-green-200 bg-green-50", "border-purple-200 bg-purple-50", "border-amber-200 bg-amber-50", "border-red-200 bg-red-50"][index]}`}><span>{status}</span><span>—</span></div>)}</CardContent></Card>
-      <Card><CardHeader><CardTitle>Message Status Distribution</CardTitle><CardDescription>Count by delivery status</CardDescription></CardHeader><CardContent className="flex min-h-64 flex-col items-center justify-center gap-4 text-muted-foreground"><div className="flex h-32 w-32 items-center justify-center rounded-full border-[18px] border-muted"><BarChart3 className="h-7 w-7" /></div><p className="text-sm">Analytics will appear once connected.</p></CardContent></Card>
-      {[{ title: "Message Categories", values: ["Utility", "Marketing", "Authentication"] }, { title: "Message Types", values: ["Notification", "Feedback", "Response"] }].map((group) => <Card key={group.title}><CardHeader><CardTitle>{group.title}</CardTitle></CardHeader><CardContent className="space-y-3">{group.values.map((value) => <div key={value} className="flex justify-between border-b pb-3 text-sm"><span>{value}</span><span className="text-muted-foreground">—</span></div>)}</CardContent></Card>)}
-    </div>
-  </Page>;
-}
-
-
 function MetaFlows() {
-  const [type, setType] = useState("META_FLOW");
-  const [create, setCreate] = useState(false);
-  const catalogue = type === "CATALOGUE";
-  return <Page title="Meta Flows & Catalogues" description="Create and manage your WhatsApp Meta Flows and catalogues">
-    {create ? <><Button variant="ghost" onClick={() => setCreate(false)}><ArrowLeft className="h-4 w-4" />Back to {catalogue ? "Catalogues" : "Meta Flows"}</Button><Card className="max-w-3xl"><CardHeader><CardTitle>New {catalogue ? "Catalogue" : "Meta Flow"}</CardTitle></CardHeader><CardContent className="space-y-5"><Field label="Type"><Choice label="Asset Type" options={["META_FLOW", "CATALOGUE"]} value={type} onChange={setType} /></Field><Field label={`${catalogue ? "Catalogue" : "Flow"} Name`}><Input aria-label="Asset Name" placeholder="Enter a name" /></Field><Field label={`${catalogue ? "Catalogue" : "Meta Flow"} ID`}><Input aria-label="Meta Asset ID" placeholder="Enter the Meta asset ID" /></Field><Field label="Description"><Textarea aria-label="Asset Description" placeholder="Describe this item" /></Field>{!catalogue && <><Field label="Default CTA"><Input aria-label="Default CTA" defaultValue="Start Form" /></Field><Field label="Default Screen"><Input aria-label="Default Screen" placeholder="e.g. WELCOME_SCREEN" /></Field></>}<PendingButton>Create {catalogue ? "Catalogue" : "Meta Flow"}</PendingButton></CardContent></Card></> : <>
-      <Tabs value={type} onValueChange={setType}><div className="flex flex-wrap items-center justify-between gap-3"><TabsList><TabsTrigger value="META_FLOW">Meta Flows</TabsTrigger><TabsTrigger value="CATALOGUE">Catalogues</TabsTrigger></TabsList><Button onClick={() => setCreate(true)}><Plus className="h-4 w-4" />New Item</Button></div></Tabs>
-      <SearchToolbar placeholder={`Search ${catalogue ? "catalogues" : "Meta Flows"}...`} /><EmptyTable columns={["Name", "Type", catalogue ? "Catalogue ID" : "Meta Flow ID", "CTA", "Default Screen", "Status", "Created"]} title={`No ${catalogue ? "Catalogues" : "Meta Flows"}`} icon={GitBranch} previewHref={catalogue ? undefined : `${BASE}/meta-flows/preview/submissions`} previewLabel="Preview submissions" />
-    </>}
-  </Page>;
+  const { organizationId } = useTechProviderWorkspace();
+
+  return (
+    <Page title="Meta Flows & Catalogues" description="Create and manage your WhatsApp Meta Flows and catalogues" live>
+      <MetaFlowsWorkspace organizationId={organizationId} basePath={`${BASE}/meta-flows`} />
+      <Toaster />
+    </Page>
+  );
 }
 
-function Automations() {
-  const [tab, setTab] = useState("flows");
-  const [editor, setEditor] = useState(false);
-  const [trigger, setTrigger] = useState(false);
-  return <Page title="Automations" description="Create and manage WhatsApp flow automations and triggers">
-    {editor ? <AutomationEditor onBack={() => setEditor(false)} /> : <>
-      <Tabs value={tab} onValueChange={setTab}><TabsList className="grid w-full grid-cols-2"><TabsTrigger value="flows">Flows</TabsTrigger><TabsTrigger value="keywords">Triggers</TabsTrigger></TabsList></Tabs>
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">{tab === "flows" ? "Your Flows" : "Keyword Triggers"}</h2><Button onClick={() => tab === "flows" ? setEditor(true) : setTrigger(true)}><Plus className="h-4 w-4" />{tab === "flows" ? "Create Flow" : "Add Trigger"}</Button></div>
-      <SearchToolbar placeholder={tab === "flows" ? "Search flows..." : "Search triggers..."} /><EmptyTable columns={tab === "flows" ? ["Name", "Status", "Nodes", "Created", "Actions"] : ["Keyword", "Match Type", "Flow", "Status", "Actions"]} title={tab === "flows" ? "No flows yet" : "No triggers yet"} icon={GitBranch} />
-    </>}
-    <Dialog open={trigger} onOpenChange={setTrigger}><DialogContent><DialogHeader><DialogTitle>Add Trigger</DialogTitle><DialogDescription>Link a keyword to an automation flow. Saving is coming soon.</DialogDescription></DialogHeader><Field label="Keyword"><Input aria-label="Keyword" placeholder="e.g. hello" /></Field><Field label="Match Type"><Choice label="Match Type" options={["Exact match", "Contains", "Starts with"]} /></Field><Field label="Flow"><Choice label="Automation Flow" options={[]} placeholder="Select a flow" /></Field><div className="flex justify-end gap-3"><Button variant="outline" onClick={() => setTrigger(false)}>Cancel</Button><PendingButton>Save Trigger</PendingButton></div></DialogContent></Dialog>
-  </Page>;
-}
+function ChatbotScreen({ reporting = false }: { reporting?: boolean }) {
+  const { organizationId } = useTechProviderWorkspace();
 
-function AutomationReporting() {
-  const [tab, setTab] = useState("contacts");
-  return <Page title="Reporting" description="View automation contacts, survey analytics, and responses">
-    <Tabs value={tab} onValueChange={setTab}><TabsList className="flex h-auto w-fit max-w-full flex-wrap"><TabsTrigger value="contacts">Contacts</TabsTrigger><TabsTrigger value="analytics">Survey Analytics</TabsTrigger><TabsTrigger value="responses">Survey Responses</TabsTrigger></TabsList></Tabs>
-    {tab === "contacts" ? <><SearchToolbar placeholder="Search by phone number..." /><EmptyTable columns={["Phone Number", "Status", "Added"]} title="No automation contacts" icon={Users} /></> : <><div className="max-w-sm"><Choice label="Survey Flow" options={[]} placeholder="Select a flow" /></div>{tab === "responses" ? <><SearchToolbar placeholder="Search by phone, input or session..." /><EmptyTable columns={["Time", "Phone", "Session", "Trigger", "User Input", "Bot Response"]} title="No survey responses" icon={ClipboardList} /></> : <Card><CardContent className="flex flex-col items-center gap-3 py-16 text-muted-foreground"><BarChart3 className="h-10 w-10 opacity-40" /><p>Select a flow to view survey analytics.</p></CardContent></Card>}</>}
-  </Page>;
+  if (reporting) {
+    return <ReportingLayout Header={TechProviderHeader} organizationExternalId={organizationId} scopeContactsToOrganization />;
+  }
+
+  return (
+    <>
+      <AutomationsLayout Header={TechProviderHeader} organizationExternalId={organizationId} />
+      <Toaster />
+    </>
+  );
 }
 
 
@@ -127,10 +102,10 @@ function TopUps() {
   </Page>;
 }
 
-export function TechProviderScreen({ page, initialTab, campaignId }: { page: string; initialTab?: string; campaignId?: string }) {
+export function TechProviderScreen({ page, initialTab, campaignId, campaignStart }: { page: string; initialTab?: string; campaignId?: string; campaignStart?: string }) {
   switch (page) {
     case "quickstart": return <Quickstart />;
-    case "dashboard": return <Analytics />;
+    case "dashboard": return <AnalyticsScreen campaignId={campaignId} campaignStart={campaignStart} />;
     case "inbox": case "recipients": return <InboxScreen />;
     case "templates": return <TemplatesScreen />;
     case "send": case "bulk": return <Page title="Send Messages" description="Send WhatsApp text, attachments, or approved templates" live><MessageComposer initialTab={page === "bulk" ? "bulk" : initialTab} /></Page>;
@@ -140,8 +115,8 @@ export function TechProviderScreen({ page, initialTab, campaignId }: { page: str
     case "contacts": return <ContactsScreen />;
     case "tags": return <TagsScreen />;
     case "groups": return <GroupsScreen />;
-    case "automations": return <Automations />;
-    case "automations/reporting": return <AutomationReporting />;
+    case "automations": return <ChatbotScreen />;
+    case "automations/reporting": return <ChatbotScreen reporting />;
     case "settings/topups": return <TopUps />;
     case "webhook": return <Page title="Webhook Configuration" description="Configure webhook notifications for your WhatsApp account"><WebhookSettings /></Page>;
     case "settings": return <Page title="Settings" description="Manage your account and WhatsApp preferences" live><Tabs defaultValue="account"><TabsList className="mb-6"><TabsTrigger value="account">Account</TabsTrigger><TabsTrigger value="webhook">Webhooks</TabsTrigger></TabsList><TabsContent value="account"><AccountSettings /></TabsContent><TabsContent value="webhook" className="space-y-6"><PreviewNotice /><WebhookSettings /></TabsContent></Tabs></Page>;

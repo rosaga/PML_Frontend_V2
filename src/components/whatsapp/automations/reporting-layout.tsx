@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { Header } from "@/components/whatsapp/dashboard/header";
+import React, { useState, useEffect, useCallback, type ComponentType } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/whatsapp/ui/tabs";
 import { Card } from "@/components/whatsapp/ui/card";
 import { Badge } from "@/components/whatsapp/ui/badge";
@@ -22,8 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/whatsapp/ui/table";
-import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
-import { useConfig } from "@/lib/whatsapp/config-context";
+import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
 import { useFlows } from "@/lib/whatsapp/use-flows";
 import {
   RefreshCw,
@@ -76,7 +74,7 @@ const PAGE_SIZE = 10;
 
 // ── Contacts Tab ─────────────────────────────────────────────────────────
 
-function ContactsTab() {
+function ContactsTab({ organizationExternalId }: { organizationExternalId?: string }) {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -86,10 +84,9 @@ function ContactsTab() {
   const fetchContacts = useCallback(async (p: number) => {
     setLoading(true);
     try {
-      const res = await fetch(
-        `${FLOWBOT_BASE_URL}/contacts?page=${p}&size=${PAGE_SIZE}`,
-        { headers: flowbotHeaders }
-      );
+      const params = new URLSearchParams({ page: String(p), size: String(PAGE_SIZE) });
+      if (organizationExternalId) params.set("eq__organization_id", organizationExternalId);
+      const res = await requestFlowbot(`/contacts?${params}`);
       if (res.ok) {
         const data = await res.json();
         setContacts(data.results || []);
@@ -100,7 +97,7 @@ function ContactsTab() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [organizationExternalId]);
 
   useEffect(() => { fetchContacts(page); }, [page, fetchContacts]);
 
@@ -198,9 +195,7 @@ function AnalyticsTab({ flows, flowsLoading }: { flows: any[]; flowsLoading: boo
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/analytics`, {
-        headers: flowbotHeaders,
-      });
+      const res = await requestFlowbot(`/flows/${flowId}/analytics`);
       if (!res.ok) throw new Error("Failed to fetch analytics");
       setAnalytics(await res.json());
     } catch {
@@ -321,8 +316,7 @@ function ResponsesTab({ flows, flowsLoading }: { flows: any[]; flowsLoading: boo
     setLoading(true);
     setError(null);
     try {
-      const url = `${FLOWBOT_BASE_URL}/flows/${flowId}/responses`;
-      const res = await fetch(url, { headers: flowbotHeaders });
+      const res = await requestFlowbot(`/flows/${flowId}/responses`);
       if (!res.ok) throw new Error("Failed to fetch responses");
       const data = await res.json();
       setResponses(Array.isArray(data) ? data : []);
@@ -488,8 +482,15 @@ function ResponsesTab({ flows, flowsLoading }: { flows: any[]; flowsLoading: boo
 
 // ── Main Layout ───────────────────────────────────────────────────────────
 
-export function ReportingLayout() {
-  const { organizationExternalId } = useConfig();
+export function ReportingLayout({
+  Header,
+  organizationExternalId,
+  scopeContactsToOrganization = false,
+}: {
+  Header: ComponentType<{ title: string; description?: string }>;
+  organizationExternalId: string;
+  scopeContactsToOrganization?: boolean;
+}) {
   const { flows, loading: flowsLoading } = useFlows(organizationExternalId);
 
   return (
@@ -507,7 +508,7 @@ export function ReportingLayout() {
           </TabsList>
 
           <TabsContent value="contacts">
-            <ContactsTab />
+            <ContactsTab organizationExternalId={scopeContactsToOrganization ? organizationExternalId : undefined} />
           </TabsContent>
 
           <TabsContent value="analytics">

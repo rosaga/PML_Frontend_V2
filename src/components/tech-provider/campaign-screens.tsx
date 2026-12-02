@@ -102,6 +102,7 @@ function CampaignDetail({ connectionId, id }: { connectionId: string; id: string
         <p className="text-sm text-muted-foreground">{campaign.total} recipients · {campaign.group_name || audienceLabels[campaign.source]}</p></div>
       <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline"><Link href={`${BASE}/messages?campaign_id=${encodedId}`}>Message Reports</Link></Button>
+        <Button asChild variant="outline"><Link href={`${BASE}/dashboard${historyParams({ campaign_id: id, campaign_start: campaign.created_at })}`}>Analytics &amp; costs</Link></Button>
         {!!campaign.counts.queued && <Button variant="destructive" onClick={() => { setCancelError(""); setDialog(true); }}>Cancel queued sends</Button>}
       </div>
     </div>

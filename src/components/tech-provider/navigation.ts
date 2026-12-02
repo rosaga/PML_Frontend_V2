@@ -49,7 +49,7 @@ export const previewRoutes = [
 export function resolveDetailRoute(segments: string[]) {
   const kinds: Record<string, string> = { inbox: "conversation", recipients: "conversation", contacts: "contact", groups: "group", campaigns: "campaign" };
   if (segments.length === 2 && Object.hasOwn(kinds, segments[0]) && segments[1]) return { kind: kinds[segments[0]], id: segments[1] };
-  if (segments.length === 3 && segments[0] === "meta-flows" && segments[1] && segments[2] === "submissions") return { kind: "submissions", id: segments[1] };
+  if (segments.length === 3 && segments[0] === "meta-flows" && /^[1-9]\d*$/.test(segments[1]) && segments[2] === "submissions") return { kind: "submissions", id: segments[1] };
   return null;
 }
 

@@ -20,19 +20,17 @@ import {
 } from "@/components/whatsapp/ui/select";
 import { Textarea } from "@/components/whatsapp/ui/textarea";
 import { useToast } from "@/hooks/whatsapp/use-toast";
-import { useConfig } from "@/lib/whatsapp/config-context";
 import { createMetaFlow, type MetaFlow } from "@/lib/whatsapp/meta-flows-api";
 import { Loader2, Plus } from "lucide-react";
 
 interface MetaFlowFormProps {
+  organizationId: string;
+  organizationLoading: boolean;
   initialType?: MetaFlow["type"];
   onSuccess?: (type: MetaFlow["type"]) => void;
 }
 
-type ManagedAssetType = "META_FLOW" | "CATALOGUE";
-
 const initialFormData = {
-  type: "META_FLOW" as ManagedAssetType,
   flow_id: "",
   flow_name: "",
   description: "",
@@ -40,19 +38,19 @@ const initialFormData = {
   default_screen: "",
 };
 
-export function MetaFlowForm({ initialType = "META_FLOW", onSuccess }: MetaFlowFormProps) {
-  const { organizationExternalId, organizationId, isLoading } = useConfig();
+export function MetaFlowForm({ organizationId, organizationLoading, initialType = "META_FLOW", onSuccess }: MetaFlowFormProps) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState(() => ({ ...initialFormData, type: initialType }));
 
-  const effectiveOrganizationId = organizationExternalId || organizationId;
   const isCatalogue = formData.type === "CATALOGUE";
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
 
-    if (isLoading) {
+    if (loading) return;
+
+    if (organizationLoading) {
       toast({
         title: "Loading",
         description: "Please wait while configuration is loading.",
@@ -60,7 +58,7 @@ export function MetaFlowForm({ initialType = "META_FLOW", onSuccess }: MetaFlowF
       return;
     }
 
-    if (!effectiveOrganizationId) {
+    if (!organizationId) {
       toast({
         title: "Configuration Required",
         description: "Organization ID not found. Please configure it in Settings.",
@@ -97,9 +95,13 @@ export function MetaFlowForm({ initialType = "META_FLOW", onSuccess }: MetaFlowF
     }
 
     setLoading(true);
-    const result = await createMetaFlow(effectiveOrganizationId, {
+    const result = await createMetaFlow(organizationId, {
       ...formData,
-      type: "META_FLOW",
+      flow_id: formData.flow_id.trim(),
+      flow_name: formData.flow_name.trim(),
+      description: formData.description.trim(),
+      default_cta: formData.default_cta.trim(),
+      default_screen: formData.default_screen.trim(),
     });
     setLoading(false);
 
@@ -133,7 +135,7 @@ export function MetaFlowForm({ initialType = "META_FLOW", onSuccess }: MetaFlowF
             <Label>Type</Label>
             <Select
               value={formData.type}
-              onValueChange={(type: ManagedAssetType) => setFormData({ ...formData, type })}
+              onValueChange={(type: MetaFlow["type"]) => setFormData({ ...formData, type, flow_id: "" })}
             >
               <SelectTrigger>
                 <SelectValue />
@@ -165,7 +167,16 @@ export function MetaFlowForm({ initialType = "META_FLOW", onSuccess }: MetaFlowF
             />
           </div>
 
-          {!isCatalogue && (
+          {isCatalogue ? (
+            <div className="space-y-2">
+              <Label htmlFor="flow_id">Catalogue ID (optional)</Label>
+              <Input
+                id="flow_id"
+                value={formData.flow_id}
+                onChange={(e) => setFormData({ ...formData, flow_id: e.target.value })}
+              />
+            </div>
+          ) : (
             <>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
@@ -200,7 +211,7 @@ export function MetaFlowForm({ initialType = "META_FLOW", onSuccess }: MetaFlowF
             </>
           )}
 
-          <Button type="submit" disabled={loading || isLoading} className="w-full sm:w-auto">
+          <Button type="submit" disabled={loading || organizationLoading} className="w-full sm:w-auto">
             {loading ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

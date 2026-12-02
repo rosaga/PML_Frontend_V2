@@ -15,6 +15,15 @@ const resolveLocal = (specifier, importer) => {
 
 test("Tech Provider screens use only dedicated transports and no Bulk WhatsApp providers", () => {
   const visited = new Set();
+  const transports = new Set([
+    "tech-provider/account-api.ts",
+    "tech-provider/directory-api.ts",
+    "tech-provider/history-api.ts",
+    "tech-provider/messages-api.ts",
+    "tech-provider/templates-api.ts",
+    "whatsapp/flowbot-api.ts",
+    "whatsapp/meta-flows-api.ts",
+  ].map((name) => path.join(root, "src/lib", name)));
   function audit(filename) {
     if (visited.has(filename)) return;
     visited.add(filename);
@@ -37,7 +46,7 @@ test("Tech Provider screens use only dedicated transports and no Bulk WhatsApp p
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const expression = node.expression.getText(source);
         if (/(^|\.)(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)$/.test(expression)) {
-          assert.ok(["templates-api.ts", "account-api.ts", "messages-api.ts"].some((name) => filename === path.join(root, "src/lib/tech-provider", name)), `Unexpected API transport ${expression} in ${filename}`);
+          assert.ok(transports.has(filename), `Unexpected API transport ${expression} in ${filename}`);
           assert.equal(expression, "fetch");
         }
       }
@@ -70,7 +79,8 @@ test("every feature in the sidebar and Quickstart has a Tech Provider route", ()
   }
   assert.ok(fs.existsSync(path.join(root, "src/app/apps/tech-provider/embedded-signup/page.jsx")));
   for (const section of ["inbox", "recipients", "contacts", "groups", "campaigns"]) assert.ok(exports.resolveDetailRoute([section, "preview"]));
-  assert.equal(exports.resolveDetailRoute(["meta-flows", "preview", "submissions"]).kind, "submissions");
+  assert.equal(exports.resolveDetailRoute(["meta-flows", "42", "submissions"]).kind, "submissions");
+  assert.equal(exports.resolveDetailRoute(["meta-flows", "preview", "submissions"]), null);
   assert.equal(exports.resolveDetailRoute(["unknown", "preview"]), null);
   assert.equal(exports.resolveDetailRoute(["__proto__", "preview"]), null);
   assert.equal(exports.resolveDetailRoute(["inbox", "preview", "unknown"]), null);
