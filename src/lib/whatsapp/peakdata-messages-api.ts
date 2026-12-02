@@ -35,6 +35,31 @@ export interface SendMessageResponse {
   message?: string;
 }
 
+export function getSendFeedback(data?: SendMessageResponse) {
+  const status = (data?.status || data?.data?.status || "").toLowerCase();
+  if (status === "unknown") {
+    return {
+      title: "Send Unconfirmed",
+      description: data?.error_description || data?.data?.error_description || "The provider accepted the request, but sending is unconfirmed. Do not resend automatically.",
+    };
+  }
+
+  const messageId = data?.data?.message_id || data?.messages?.[0]?.id || data?.message_id;
+  if (status === "sent") {
+    return {
+      title: "Message Sent",
+      description: `Message sent successfully.${messageId ? ` ID: ${messageId}` : ""}`,
+    };
+  }
+
+  return {
+    title: "Message Submitted",
+    description: data?.message || (status
+      ? `Message status: ${status.toUpperCase()}${messageId ? `. ID: ${messageId}` : "."}`
+      : "Message request accepted."),
+  };
+}
+
 export interface BulkMessageResponse {
   message?: string;
   results?: BulkMessageResult[];
@@ -73,6 +98,7 @@ async function postMessage<T>(
       const error = data?.error_description || data?.error?.message || data?.error || data?.message;
       return {
         success: false,
+        data: data ?? undefined,
         error: typeof error === "string" ? error : `Failed to send message (${response.status}).`,
       };
     }

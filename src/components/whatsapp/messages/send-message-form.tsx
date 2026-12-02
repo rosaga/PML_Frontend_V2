@@ -37,38 +37,13 @@ import {
 import { Send, Loader2, ImageIcon, FileText, File, MessageSquare, X, Upload, Info, GitBranch } from "lucide-react";
 import { WhatsAppPreview } from "@/components/whatsapp/templates/whatsapp-preview";
 import { getMetaFlows, type MetaFlow } from "@/lib/whatsapp/meta-flows-api";
-import { sendMessage, type SendMessageResponse } from "@/lib/whatsapp/peakdata-messages-api";
+import { getSendFeedback, sendMessage } from "@/lib/whatsapp/peakdata-messages-api";
 
 type MessageType = "text" | "image" | "document" | "template" | "meta-flow";
 type TemplateMediaHeaderFormat = "IMAGE" | "VIDEO" | "DOCUMENT";
 
 function isTemplateMediaHeaderFormat(format?: string): format is TemplateMediaHeaderFormat {
   return format === "IMAGE" || format === "VIDEO" || format === "DOCUMENT";
-}
-
-function getSendFeedback(data?: SendMessageResponse) {
-  const status = (data?.status || data?.data?.status || "").toLowerCase();
-  if (status === "unknown") {
-    return {
-      title: "Send Unconfirmed",
-      description: data?.error_description || data?.data?.error_description || "The provider accepted the request, but sending is unconfirmed. Do not resend automatically.",
-    };
-  }
-
-  const messageId = data?.data?.message_id || data?.messages?.[0]?.id || data?.message_id;
-  if (status === "sent") {
-    return {
-      title: "Message Sent",
-      description: `Message sent successfully.${messageId ? ` ID: ${messageId}` : ""}`,
-    };
-  }
-
-  return {
-    title: "Message Submitted",
-    description: data?.message || (status
-      ? `Message status: ${status.toUpperCase()}${messageId ? `. ID: ${messageId}` : "."}`
-      : "Message request accepted."),
-  };
 }
 
 export function SendMessageForm() {
