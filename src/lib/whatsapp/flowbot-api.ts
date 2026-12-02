@@ -4,3 +4,7 @@ export const flowbotHeaders = {
   "Content-Type": "application/json",
   "user_id": "admin",
 };
+
+export function requestFlowbot(path: string, init?: Omit<RequestInit, "headers">) {
+  return fetch(`${FLOWBOT_BASE_URL}${path}`, { ...init, headers: flowbotHeaders });
+}

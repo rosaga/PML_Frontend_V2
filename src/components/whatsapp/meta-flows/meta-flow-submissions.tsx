@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Badge } from "@/components/whatsapp/ui/badge";
 import { Button } from "@/components/whatsapp/ui/button";
 import {
@@ -36,6 +36,8 @@ import {
 import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, X } from "lucide-react";
 
 interface MetaFlowSubmissionsProps {
+  backHref: string;
+  organizationId?: string;
   flowId: string;
   flowName?: string;
   metaFlowId?: string;
@@ -114,8 +116,7 @@ function ResponseJsonView({ response }: { response?: Record<string, unknown> }) 
   );
 }
 
-export function MetaFlowSubmissions({ flowId, flowName, metaFlowId }: MetaFlowSubmissionsProps) {
-  const router = useRouter();
+export function MetaFlowSubmissions({ backHref, organizationId, flowId, flowName, metaFlowId }: MetaFlowSubmissionsProps) {
   const { toast } = useToast();
   const [submissions, setSubmissions] = useState<MetaFlowSubmission[]>([]);
   const [selectedSubmission, setSelectedSubmission] = useState<MetaFlowSubmission | null>(null);
@@ -136,6 +137,7 @@ export function MetaFlowSubmissions({ flowId, flowName, metaFlowId }: MetaFlowSu
   const fetchSubmissions = useCallback(async (targetPage: number) => {
     setLoading(true);
     const result = await getMetaFlowSubmissions(flowId, {
+      organization_id: organizationId,
       page: targetPage,
       limit: Number(appliedFilters.limit) || 20,
       mobile_no: appliedFilters.mobile_no.trim() || undefined,
@@ -155,7 +157,7 @@ export function MetaFlowSubmissions({ flowId, flowName, metaFlowId }: MetaFlowSu
         variant: "destructive",
       });
     }
-  }, [appliedFilters, flowId, toast]);
+  }, [appliedFilters, flowId, organizationId, toast]);
 
   useEffect(() => {
     fetchSubmissions(1);
@@ -189,9 +191,11 @@ export function MetaFlowSubmissions({ flowId, flowName, metaFlowId }: MetaFlowSu
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Button variant="ghost" size="sm" onClick={() => router.push("/apps/whatsapp/meta-flows")}>
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Meta Flows &amp; Catalogues
+          <Button variant="ghost" size="sm" asChild>
+            <Link href={backHref}>
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Meta Flows &amp; Catalogues
+            </Link>
           </Button>
           <h2 className="mt-3 text-xl font-semibold">{displayFlowName}</h2>
           <p className="mt-1 text-sm text-muted-foreground">

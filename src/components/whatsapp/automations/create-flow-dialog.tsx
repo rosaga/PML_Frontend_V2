@@ -1,8 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { useConfig } from "@/lib/whatsapp/config-context";
-import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
+import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -17,6 +16,7 @@ import { Label } from "@/components/whatsapp/ui/label";
 import { Textarea } from "@/components/whatsapp/ui/textarea";
 import { cn } from "@/lib/whatsapp/utils";
 import { ArrowLeft, FileText, MessageSquare, List, GitBranch, Zap, HelpCircle, Calendar, ClipboardList, ShoppingCart } from "lucide-react";
+import type { FlowNode } from "./flow-types";
 
 interface FlowTemplate {
   id: string;
@@ -864,17 +864,18 @@ const TEMPLATES: FlowTemplate[] = [
 ];
 
 interface CreateFlowDialogProps {
+  organizationExternalId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onFlowCreated: (flowId: number, templateNodes: FlowTemplate["nodes"]) => void;
+  onFlowCreated: (flowId: number, templateNodes: FlowNode[]) => void;
 }
 
 export function CreateFlowDialog({
+  organizationExternalId,
   open,
   onOpenChange,
   onFlowCreated,
 }: CreateFlowDialogProps) {
-  const { organizationExternalId } = useConfig();
   const [step, setStep] = useState<"template" | "details">("template");
   const [selectedTemplate, setSelectedTemplate] = useState<FlowTemplate>(TEMPLATES[0]);
   const [loading, setLoading] = useState(false);
@@ -899,9 +900,8 @@ export function CreateFlowDialog({
 
     try {
       setLoading(true);
-      const response = await fetch(`${FLOWBOT_BASE_URL}/flows`, {
+      const response = await requestFlowbot("/flows", {
         method: "POST",
-        headers: flowbotHeaders,
         body: JSON.stringify({
           name: formData.name.trim(),
           description: formData.description.trim() || selectedTemplate.description,
@@ -914,16 +914,24 @@ export function CreateFlowDialog({
       if (!response.ok) throw new Error("Failed to create flow");
 
       // API returns 201 empty body — re-fetch to get the new ID
-      const listResponse = await fetch(
-        `${FLOWBOT_BASE_URL}/flows?eq__organization_id=${organizationExternalId}&page=1&size=1&orderby=created_at%20desc`,
-        { headers: flowbotHeaders }
+      const listResponse = await requestFlowbot(
+        `/flows?eq__organization_id=${encodeURIComponent(organizationExternalId)}&page=1&size=1&orderby=created_at%20desc`
       );
       if (listResponse.ok) {
         const listData = await listResponse.json();
         const newFlow = (listData.results || [])[0];
         if (newFlow?.id) {
           handleClose();
-          onFlowCreated(newFlow.id, selectedTemplate.nodes);
+          onFlowCreated(newFlow.id, selectedTemplate.nodes.map((node) => ({
+            ...node,
+            extra_data: {
+              ...node.extra_data,
+              options: node.extra_data.options?.map((option) => ({
+                ...option,
+                target_index: option.target_index ?? null,
+              })),
+            },
+          })));
         }
       }
     } catch (err) {
