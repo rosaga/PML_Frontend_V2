@@ -37,6 +37,8 @@ import {
   sortedConversations,
   hydrateNamesFromCache,
   fetchInboxMessages,
+  fetchRecentInbound,
+  reconcileUnread,
 } from "@/lib/whatsapp/inbox-cache";
 
 type ReadFilter = "all" | "unread" | "read";
@@ -133,11 +135,30 @@ function InboxContent() {
       // tells the sidebar/header what the current unread count actually is.
       refreshUnreadCount(organizationId);
     } catch (error) {
+      // A failed background refresh (e.g. a slow server) must not empty the
+      // inbox: keep what is shown and report the problem.
       setMessageError(error instanceof Error ? error.message : "Failed to load messages.");
-      setConversations([]);
     } finally {
       setRefreshing(false);
     }
+  }, [organizationId, refreshUnreadCount]);
+
+  // ── Read-status sync: the incremental update only sees NEW messages, so a
+  //    conversation read or answered on another computer would stay "unread"
+  //    here. Re-check recent customer messages against the server. ───────────
+  const syncReadState = useCallback(async () => {
+    if (!organizationId) return;
+    const inbound = await fetchRecentInbound(organizationId);
+    if (!inbound) return; // server unavailable: keep what is shown
+    setConversations((prev) => {
+      const map = new Map<string, Recipient>();
+      for (const r of prev) map.set(r.mobile_no, { ...r });
+      if (!reconcileUnread(map, inbound)) return prev;
+      const sorted = sortedConversations(map);
+      writeCache(organizationId, { conversations: sorted, newestMessageAt: newestAtRef.current, cachedAt: Date.now() });
+      return hydrateNamesFromCache(sorted, organizationId);
+    });
+    refreshUnreadCount(organizationId);
   }, [organizationId, refreshUnreadCount]);
 
   // ── Bootstrap: cache hit → show immediately + background refresh ──────────
@@ -150,11 +171,12 @@ function InboxContent() {
       nameFetchedRef.current = new Set();
       setConversations(hydrateNamesFromCache(cache.conversations, organizationId));
       setLoading(false);
-      incrementalUpdate();
+      // New messages first, then correct read status changed elsewhere.
+      incrementalUpdate().then(() => syncReadState());
     } else {
       coldLoad();
     }
-  }, [contextLoading, organizationId, coldLoad, incrementalUpdate]);
+  }, [contextLoading, organizationId, coldLoad, incrementalUpdate, syncReadState]);
 
   // ── New message notification → incremental update ─────────────────────────
   useEffect(() => {
@@ -170,8 +192,15 @@ function InboxContent() {
     const interval = setInterval(() => {
       incrementalUpdate();
     }, 15000);
-    return () => clearInterval(interval);
-  }, [contextLoading, organizationId, incrementalUpdate]);
+    // Read status changed on other computers: check every minute.
+    const readSync = setInterval(() => {
+      syncReadState();
+    }, 60000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(readSync);
+    };
+  }, [contextLoading, organizationId, incrementalUpdate, syncReadState]);
 
   // ── Mark as read ──────────────────────────────────────────────────────────
   const markAsRead = useCallback((mobileNo: string) => {

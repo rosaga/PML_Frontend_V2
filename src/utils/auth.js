@@ -1,6 +1,32 @@
 const SESSION_IDLE_MS = 60 * 60 * 1000;
 const activeProcesses = new Map();
 
+// Browser-storage keys holding WhatsApp data for an organization. They must not
+// outlive the session: the next person on a shared computer would see them.
+// Tags (tag-assignments-*, tag-colors-*) are kept on purpose: some exist only in
+// the browser, so deleting them would lose them for good.
+const USER_DATA_PREFIXES = [
+  'inbox-conversations-',
+  'contact-names-',
+  'whatsapp-',
+];
+
+/** Removes cached WhatsApp data and the service worker's copies of API answers. */
+export const clearUserData = () => {
+  if (typeof window === 'undefined') return;
+  try {
+    Object.keys(localStorage)
+      .filter((key) => USER_DATA_PREFIXES.some((prefix) => key.startsWith(prefix)))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    /* storage unavailable */
+  }
+  if ('caches' in window) {
+    // "apis" is the service worker's cache of /api/ answers (next-pwa default).
+    window.caches.delete('apis').catch(() => {});
+  }
+};
+
 export const isSessionExpired = () => {
   if (typeof window === 'undefined') return true;
 
@@ -102,6 +128,8 @@ export const setOrganisation = (orgId, orgName) => {
 export const clearToken = () => {
   if (typeof window !== 'undefined') {
     clearSessionProcesses();
+    // Remove the signed-out user's cached WhatsApp data before anything else.
+    clearUserData();
     localStorage.removeItem('token');
     localStorage.removeItem('tokenExpiration');
     localStorage.removeItem('orgId');
