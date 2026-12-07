@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { GetAccounts } from '../api/actions/accounts/accounts';
 import '../../app/globals.css';
 import { GetSenderId } from '../api/actions/senderId/senderId';
+import { pendingPaymentReturn } from '@/lib/payments/checkout';
 
 const UserOrgs = () => {
   const [isLoaded, setIsLoaded] = useState(false);
@@ -63,7 +64,7 @@ const UserOrgs = () => {
       localStorage.setItem('selectedAccountName', account.name);
     }
 
-    router.push('/miniapp');
+    router.push(pendingPaymentReturn() || '/miniapp');
   };
 
   const handleCloseOptionModal = () => {

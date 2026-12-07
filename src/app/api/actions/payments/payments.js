@@ -1,260 +1,133 @@
 import axios from "axios";
 import { authHeaders } from "../../utils/headers/headers";
 import apiUrl from "../../utils/apiUtils/apiUrl";
+import { resolveAirtimeOrganization } from "@/lib/airtime/organization";
+import { paymentAmount, sumPaymentAmounts, paystackCheckoutUrl, PAYMENT_RETURN_URL } from "@/lib/payments/checkout";
 
-const BASE_PAYMENT_URL = apiUrl.MAKE_PAYMENT;
 export { getSmsPayments } from "./sms";
 
-export async function getPayments(
-  org_id,
-  page               = 1,
-  perPage            = 10,
-  extraSearchParams  = {},
-) {
-  const searchParams = {
-    page: page.toString(),
-    per_page: perPage.toString(),
-    order_by: 'created_at',
-    order: 'desc',
-    ...extraSearchParams,
-  };
+export function paymentErrorMessage(error) {
+  const status = error?.response?.status ?? error?.status;
+  if (status === 401) return "Your session has expired. Sign in again to continue.";
+  if (status === 403) return "You do not have finance permission to make or view payments for this organization.";
+  if (status === 404) return "The selected organization or payment was not found.";
+  const detail = error?.response?.data?.error;
+  const message = typeof detail === "string" && detail.trim() ? detail : error?.message;
+  if (status === 400 || status === 422) return message || "Check the purchase amount and details.";
+  if (status === 503) return message || "Paystack checkout is currently unavailable. Please try again later.";
+  if (status === 502) return `${typeof detail === "string" && detail.trim() ? detail : "Paystack could not open checkout."} The purchase may remain pending. Check payment history before trying again.`;
+  if (status === 500) return `${typeof detail === "string" && detail.trim() ? detail : "The payment service encountered an error."} Check payment history before trying again.`;
+  return message || "Checkout could not be confirmed. Check payment history before trying again.";
+}
 
-  const query = new URLSearchParams(searchParams).toString();
-  const url = `${BASE_PAYMENT_URL}/${org_id}?${query}`;
+async function paymentConfig() {
+  const config = await authHeaders();
+  if (!config?.headers?.Authorization || /^Bearer\s+(null|undefined)?$/i.test(config.headers.Authorization)) {
+    throw Object.assign(new Error("Sign in again to continue."), { status: 401 });
+  }
+  return config;
+}
 
-  try {
-    const config = await authHeaders();
-    const res    = await axios.get(url, config);
-    return { data: res.data.data, count: res.data.count };
-  } catch (err) {
-    console.error("Error fetching payments:", err);
-    return { errors: { _error: "Failed to fetch payments" } };
+async function paymentUrl(orgId) {
+  if (!orgId) throw new Error("Select an organization before making or viewing payments.");
+  const externalId = await resolveAirtimeOrganization(orgId);
+  return { url: `${apiUrl.MAKE_PAYMENT.replace(/\/+$/, "")}/${encodeURIComponent(externalId)}`, externalId };
+}
+
+export async function initializePayment({ service, orgId, purchase, signal }) {
+  if (!["DATA", "AIRTIME"].includes(service)) throw new Error("Choose data or airtime checkout.");
+  const freeTrial = service === "DATA" && purchase.package === "FREE TRIAL";
+  const payload = { amount: paymentAmount(purchase.amount, freeTrial), currency: purchase.currency ?? "KES", callback_url: PAYMENT_RETURN_URL };
+  if (purchase.MSISDN) payload.MSISDN = purchase.MSISDN;
+  if (purchase.channels !== undefined) payload.channels = purchase.channels;
+  if (service === "AIRTIME" && !payload.MSISDN) throw new Error("Phone number is required.");
+  if (service === "DATA") {
+    if (!purchase.package || !Array.isArray(purchase.bundles) || !purchase.bundles.length) throw new Error("Select a data package and bundles.");
+    payload.package = purchase.package;
+    payload.bundles = purchase.bundles.map((bundle) => {
+      const units = Number(bundle.units);
+      if (!bundle.bundle_type || !Number.isSafeInteger(units) || units <= 0) throw new Error("Choose a bundle and a positive whole number of units.");
+      return { bundle_type: bundle.bundle_type, units, amount: paymentAmount(bundle.amount, freeTrial) };
+    });
+  }
+  const config = await paymentConfig();
+  const { url, externalId } = await paymentUrl(orgId);
+  if (signal?.aborted) throw new Error("The selected organization changed.");
+  const { data } = await axios.post(`${url}${service === "AIRTIME" ? "/airtime" : ""}`, payload, { ...config, signal });
+  if (freeTrial) {
+    if (data?.payment?.status !== "SUCCESS") throw new Error("Free trial provisioning could not be confirmed. Check payment history.");
+  } else if (data?.status !== "PENDING" || !paystackCheckoutUrl(data.authorization_url) ||
+      typeof data.reference !== "string" || !data.reference.trim() || typeof data.access_code !== "string" || !data.access_code.trim() ||
+      !data.payment?.id || (data.payment.request_id && data.payment.request_id !== data.reference)) {
+    throw new Error("Checkout details are unavailable. Check payment history before starting another payment.");
+  }
+  return { ...data, organizationExternalId: externalId };
+}
+
+export async function listPayments(orgId, page = 1, size = 10, filters = {}, signal) {
+  const config = await paymentConfig();
+  const { url } = await paymentUrl(orgId);
+  const params = new URLSearchParams({ ...filters, page: String(Math.max(1, page)), size: String(Math.max(1, Math.min(100, size))), order_by: "created_at", order: "desc" });
+  const { data } = await axios.get(`${url}?${params}`, { ...config, signal });
+  if (!Array.isArray(data?.data) || !Number.isSafeInteger(Number(data.count)) || Number(data.count) < 0) throw new Error("Payment history could not be loaded. Please try again.");
+  return { data: data.data, count: Number(data.count) };
+}
+
+export async function getPayments(orgId, page = 1, size = 10, filters = {}, signal) {
+  try { return await listPayments(orgId, page, size, filters, signal); }
+  catch (error) {
+    if (signal?.aborted) throw error;
+    return { errors: { _error: paymentErrorMessage(error) }, status: error?.response?.status ?? error?.status };
   }
 }
 
-export async function makePayment(org_id, payload) {
-  const url = `${BASE_PAYMENT_URL}/${org_id}`;
-  try {
-    const config = await authHeaders();
-    const res = await axios.post(url, payload, config);
-    if (res.status === 200 && res.data) {
-      console.log("Payment initiated:", res.data);
-      return res.data;
-    }
-    throw new Error("Unexpected response from payment API");
-  } catch (err) {
-    console.error("Payment initiation failed:", err);
-    if (err.response?.data) {
-      return { errors: { _error: err.response.data.error || "Payment initiation failed." } };
-    }
-    return { errors: { _error: "Network error. Please try again." } };
-  }
+export async function getAllPayments(orgId, filters = {}, signal) {
+  const rows = [];
+  let page = 1, count;
+  do {
+    const result = await listPayments(orgId, page++, 100, filters, signal);
+    rows.push(...result.data);
+    count = result.count;
+    if (!result.data.length) break;
+  } while (rows.length < count);
+  return rows;
 }
 
-export async function checkPreviousPayments(org_id) {
-  const url = `${BASE_PAYMENT_URL}/${org_id}`;
-  try {
-    const config = await authHeaders();
-    const res = await axios.get(url, config);
-    const payments = res.data?.data || [];
-    return payments.length > 0;
-  } catch (err) {
-    console.error("Error checking previous payments:", err);
-    throw new Error("Failed to check payment history");
-  }
+export async function findPayment(orgId, reference, signal) {
+  if (typeof reference !== "string" || !reference.trim()) return null;
+  const result = await listPayments(orgId, 1, 10, { eq__request_id: reference }, signal);
+  return result.data.find((payment) => payment.request_id === reference) || null;
 }
 
-
-export async function processFreeTrialRequest( 
-  org_id,
-  phoneNumber,
-  selectedPackage,
-  bundles = [],
-  amount = 0
-) {
-  if (!selectedPackage) throw new Error("No package selected.");
-  if (!org_id) throw new Error("Organization ID missing.");
-
-  const usedBefore = await checkPreviousPayments(org_id);
-  if (usedBefore) throw new Error("This account is not eligible for a free trial.");
-
-  const MSISDN = phoneNumber.startsWith("+") ? phoneNumber.slice(1) : phoneNumber;
-
-  const bundlesToProcess = bundles.length > 0 ? bundles : [{}];
-
-  const formattedBundles = bundlesToProcess.map(item => ({
-    bundle_type: "20",
-    units: 5,
-    amount: 0
-  }));
-
-  const payload = {};
-  payload.bundles = formattedBundles;
-  payload.amount = amount || 0;
-  payload.MSISDN = MSISDN;
-  payload.package = selectedPackage;
-
-  return makePayment(org_id, payload);
+export async function checkPreviousPayments(orgId) {
+  const result = await listPayments(orgId, 1, 1);
+  return result.count > 0;
 }
 
-export async function checkPaymentStatus(org_id, paymentId) {
-  const url = `${BASE_PAYMENT_URL}/${org_id}?eq__id=${paymentId}`;
-  try {
-    const config = await authHeaders();
-    const res = await axios.get(url, config);
-    const payments = res.data?.data || [];
-    if (payments.length === 0) {
-      throw new Error("Payment not found");
-    }
-    return payments[0];
-  } catch (err) {
-    console.error("Error checking payment status:", err);
-    throw new Error("Failed to check payment status");
-  }
+export async function processFreeTrialRequest(orgId, phoneNumber, selectedPackage, bundles = [], amount = 0, signal) {
+  if (selectedPackage !== "FREE TRIAL") throw new Error("Select the free trial package.");
+  if (await checkPreviousPayments(orgId)) throw new Error("This account is not eligible for a free trial.");
+  return initializePayment({ service: "DATA", orgId, signal, purchase: {
+    package: selectedPackage, amount, MSISDN: (phoneNumber || "").replace(/^\+/, ""),
+    bundles: [{ bundle_type: "20", units: 5, amount: 0 }],
+  } });
 }
 
-export async function processPaidPackageRequest(
-  org_id,
-  phoneNumber,
-  selectedPackage,
-  bundles = [],
-  amount = null
-) {
-  if (!selectedPackage) throw new Error("No package selected.");
-  if (!org_id)          throw new Error("Organization ID missing.");
-  if (!Array.isArray(bundles) || bundles.length === 0) {
-    throw new Error("Invalid bundles array.");
-  }
-
-  const MSISDN = phoneNumber.startsWith("+")
-    ? phoneNumber.slice(1)
-    : phoneNumber;
-
-  const formattedBundles = bundles.map(item => ({
-    bundle_type: item.bundle_type
-               || item.code
-               || "",
-    units:        Number(item.units) || 0,
-    amount:       Number(item.amount) || 0
-  }));
-
-  const computedAmount =
-    typeof amount === "number" && !isNaN(amount)
-      ? amount
-      : formattedBundles.reduce((sum, b) => sum + b.amount, 0);
-
-  const payload = {};
-  payload.bundles  = formattedBundles;
-  payload.amount   = computedAmount;
-  payload.MSISDN   = MSISDN;
-  payload.package  = selectedPackage;
-
-  return makePayment(org_id, payload);
+export async function processPaidPackageRequest(orgId, phoneNumber, selectedPackage, bundles = [], amount = null, signal) {
+  return initializePayment({ service: "DATA", orgId, signal, purchase: {
+    package: selectedPackage, amount: amount ?? sumPaymentAmounts(bundles.map((bundle) => bundle.amount)),
+    MSISDN: (phoneNumber || "").replace(/^\+/, ""),
+    bundles: bundles.map((bundle) => ({ bundle_type: bundle.bundle_type || bundle.code, units: bundle.units, amount: bundle.amount })),
+  } });
 }
 
 export function formatMSISDN(input) {
-  if (!input) return "";
-  
-  const digits = String(input).replace(/[^\d]/g, "");
-
-  if (digits.startsWith("254") && digits.length === 12) {
-    return digits;
-  }
-  
-  if (digits.startsWith("0") && digits.length === 10) {
-    return `254${digits.slice(1)}`;
-  }
-  
-  if (digits.length === 9 && !digits.startsWith("0")) {
-    return `254${digits}`;
-  }
-  
-  if (digits.startsWith("254")) {
-    return digits;
-  }
-
-  if (digits.startsWith("7") && digits.length === 9) {
-    return `254${digits}`;
-  }
-
+  const digits = String(input || "").replace(/[^\d]/g, "");
+  if (digits.startsWith("0") && digits.length === 10) return `254${digits.slice(1)}`;
+  if (digits.length === 9 && !digits.startsWith("0")) return `254${digits}`;
   return digits;
 }
 
-export async function initiateAirtimePayment(org_id, amount, phoneNumber) {
-  if (!org_id) throw new Error("Organization ID missing.");
-  if (!amount || amount <= 0) throw new Error("Amount must be greater than 0");
-  if (!phoneNumber) throw new Error("Phone number is required");
-
-  const MSISDN = formatMSISDN(phoneNumber);
-  const payload = { Amount: Number(amount), MSISDN };
-
-  const url = `${BASE_PAYMENT_URL}/${org_id}/airtime`;
-  const config = await authHeaders();
-
-  try {
-    const res = await axios.post(url, payload, config);
-    return {
-      success: true,
-      data: res.data,
-      payment: res.data.payment,
-      message: res.data.message,
-    };
-  } catch (err) {
-    const msg = err.response?.data?.error || "Payment initiation failed.";
-    return { success: false, errors: { _error: msg } };
-  }
+export async function initiateAirtimePayment(orgId, amount, phoneNumber, signal) {
+  return initializePayment({ service: "AIRTIME", orgId, signal, purchase: { amount, MSISDN: formatMSISDN(phoneNumber) } });
 }
-
-export async function getAirtimePayments(org_id, msisdn) {
-  if (!org_id) throw new Error("Organization ID missing.");
-
-  const params = new URLSearchParams({
-    order_by: "created_at",
-    order: "desc",
-    eq__service: "AIRTIME",
-  });
-
-  if (msisdn) params.set("eq__msisdn", formatMSISDN(msisdn));
-
-  const url = `${BASE_PAYMENT_URL}/${org_id}?${params.toString()}`;
-  const config = await authHeaders();
-
-  try {
-    const res = await axios.get(url, config);
-    return { success: true, data: res.data.data || [], count: res.data.count || 0 };
-  } catch (err) {
-    return { success: false, errors: { _error: "Failed to fetch payment history" } };
-  }
-}
-
-export async function checkAirtimePaymentStatus(org_id, requestId) {
-  if (!org_id) throw new Error("Organization ID missing.");
-  const url = `${BASE_PAYMENT_URL}/${org_id}?eq__request_id=${encodeURIComponent(requestId)}`;
-  const config = await authHeaders();
-
-  try {
-    const res = await axios.get(url, config);
-    const payments = res.data?.data || [];
-    const payment = payments[0];
-    if (!payment) return { success: false, errors: { _error: "Payment not found" } };
-    return { success: true, data: payment, status: payment.status };
-  } catch (err) {
-    return { success: false, errors: { _error: "Failed to check payment status" } };
-  }
-}
-
-export async function pollPaymentStatus(org_id, requestId, maxAttempts = 30, interval = 2000) {
-  let attempts = 0;
-  while (attempts < maxAttempts) {
-    const res = await checkAirtimePaymentStatus(org_id, requestId);
-    if (res.success && res.data && res.data.status !== "PENDING") return res;
-    attempts++;
-    if (attempts < maxAttempts) {
-      await new Promise(r => setTimeout(r, interval));
-    }
-  }
-  return { success: false, errors: { _error: "Payment status check timed out. Please check your M-Pesa messages." } };
-}
-
-
-

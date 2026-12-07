@@ -1,25 +1,31 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { getToken } from "@/utils/auth";
 import { useRouter } from "next/navigation";
 import emailjs from "@emailjs/browser";
+import { useActiveOrganization } from "@/lib/airtime/useOrganizationQuery";
+import { getActiveOrganizationId } from "@/lib/airtime/organization";
+import usePaymentAccess from "@/lib/payments/usePaymentAccess";
+import useHostedCheckout from "@/lib/payments/useHostedCheckout";
+import { dataBundleAmount, sumPaymentAmounts, paymentUserId } from "@/lib/payments/checkout";
+import CheckoutNotice, { PaymentAccessNotice } from "@/components/payments/checkout-notice";
+import { GetBalance } from "@/app/api/actions/reward/reward";
 
 import {
   processFreeTrialRequest,
-  processPaidPackageRequest,
-  checkPaymentStatus,
   checkPreviousPayments
 } from "@/app/api/actions/payments/payments";
 
-const DataUnitsTopupPage = () => {
-  let orgId = null;
-  let token = null;
-  if (typeof window !== "undefined") {
-    orgId = localStorage.getItem("selectedAccountId");
-    token = getToken();
-  }
-
+const DataUnitsTopupForm = ({ orgId }) => {
+  const access = usePaymentAccess();
+  const checkout = useHostedCheckout("DATA", orgId);
+  const trialInFlight = useRef(false);
+  const trialController = useRef(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; trialController.current?.abort(); };
+  }, []);
   const [currentStep, setCurrentStep] = useState(1);
   const [bundleSize, setBundleSize] = useState("");
   const [units, setUnits] = useState("");
@@ -34,18 +40,15 @@ const DataUnitsTopupPage = () => {
   
   const [cart, setCart] = useState([]);
   
-  const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [freeTrialSuccess, setFreeTrialSuccess] = useState(false);
   const [loadingTrial, setLoadingTrial] = useState(false);
   const [trialError, setTrialError] = useState("");
   
-  const [loadingPaid, setLoadingPaid] = useState(false);
   const [paymentError, setPaymentError] = useState("");
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   const router = useRouter();
 
-  const canAdd      = bundleSize && Number(units) > 0 &&
+  const canAdd      = bundleSize && Number.isSafeInteger(Number(units)) && Number(units) > 0 && totalCost > 0 &&
                       totalCost <= 250000;
   const canProceed  = 
                     totalCost >= 10000 &&
@@ -63,50 +66,29 @@ const DataUnitsTopupPage = () => {
     router.push("/apps/data/data-rewards?tab=Rewards");
   };
 
-  const handleClose = () => {
-    onClose();
-    router.push("/apps/data/dashboard");
-  };
-
-    useEffect(() => {
-    async function fetchEligibility() {
-      if (!orgId) {
-        setCheckingTrial(false);
-        return;
-      }
-      try {
-        const usedBefore = await checkPreviousPayments(orgId);
-        setIsTrialEligible(!usedBefore);
-      } catch (err) {
-        console.error("Eligibility check failed:", err);
-        setIsTrialEligible(false);
-      } finally {
-        setCheckingTrial(false);
-      }
-    }
-    fetchEligibility();
-  }, [orgId]);
+  useEffect(() => {
+    let cancelled = false;
+    setIsTrialEligible(false);
+    setCheckingTrial(true);
+    if (!orgId || !access.canRead) { setCheckingTrial(false); return; }
+    checkPreviousPayments(orgId).then((used) => {
+      if (!cancelled && getActiveOrganizationId() === orgId) setIsTrialEligible(!used);
+    }).catch(() => {
+      if (!cancelled) setIsTrialEligible(false);
+    }).finally(() => { if (!cancelled) setCheckingTrial(false); });
+    return () => { cancelled = true; };
+  }, [orgId, access.canRead]);
 
   useEffect(() => {
-    let calculatedCost = 0;
-    cart.forEach(item => {
-      const mbValue = parseInt(item.bundleSize);
-      calculatedCost += ratePerMB * mbValue * item.units;
-    });
-    
-    if (bundleSize && units) {
-      const mbValue = parseInt(bundleSize);
-      const unitsValue = parseInt(units);
-      if (!isNaN(mbValue) && !isNaN(unitsValue)) {
-        calculatedCost += ratePerMB * mbValue * unitsValue;
-      }
-    }
-    
-    setTotalCost(calculatedCost);
+    try {
+      const costs = cart.map((item) => dataBundleAmount(ratePerMB, item.bundleSize, item.units));
+      if (bundleSize && units) costs.push(dataBundleAmount(ratePerMB, bundleSize, units));
+      setTotalCost(sumPaymentAmounts(costs));
+    } catch { setTotalCost(0); }
   }, [cart, bundleSize, units]);
 
   const addBundle = () => {
-    if (!bundleSize || !units) return;
+    if (!canAdd) return;
     
     const newItem = {
       id: Date.now(),
@@ -123,152 +105,51 @@ const DataUnitsTopupPage = () => {
   };
 
   const handleFreeTrial = async () => {
-    if (!orgId) {
-      setTrialError("Organisation not found. Please log in again.");
-      return;
-    }
+    if (trialInFlight.current || !access.canManage || !isTrialEligible || !orgId) return;
+    const userId = paymentUserId();
+    const current = () => mounted.current && getActiveOrganizationId() === orgId && paymentUserId() === userId;
+    trialInFlight.current = true;
+    trialController.current = new window.AbortController();
     setLoadingTrial(true);
     setTrialError("");
-
     try {
-      await processFreeTrialRequest(orgId, phoneNumber, "FREE TRIAL");
+      await processFreeTrialRequest(orgId, phoneNumber, "FREE TRIAL", [], 0, trialController.current.signal);
+      if (!current()) return;
       setFreeTrialSuccess(true);
+      setIsTrialEligible(false);
+      await Promise.allSettled([GetBalance(orgId)]);
+      if (current()) {
+        window.dispatchEvent(new CustomEvent("data-payment-updated", { detail: { orgId } }));
+        router.refresh();
+      }
     } catch (err) {
-      setTrialError(err.message ?? "Could not start free-trial.");
+      if (current()) setTrialError(err.message ?? "Could not start free-trial.");
     } finally {
-      setLoadingTrial(false);
+      trialInFlight.current = false;
+      if (current()) setLoadingTrial(false);
     }
   };
 
   const handlePayment = async () => {
-    if (!orgId) {
-      setPaymentError("Organisation not found. Please log in again.");
-      return;
-    }
-    setLoadingPaid(true);
+    if (!access.canManage || !orgId || !canProceed) return;
     setPaymentError("");
-    setShowPaymentModal(true);
-
     try {
       const allBundles = [...cart];
-      
-      if (bundleSize && units) {
-        allBundles.push({
-          id: Date.now(),
-          bundleSize,
-          units: parseInt(units)
-        });
-      }
-
-      const bundles = allBundles.map(item => {
-        const mbValue = parseInt(item.bundleSize, 10);
-        const unitCost = ratePerMB * mbValue * item.units;
-
-        return {
-          bundle_type: mbValue.toString(),
-          units:        item.units,
-          amount:       unitCost
-        };
+      if (bundleSize && units) allBundles.push({ bundleSize, units: Number(units) });
+      const bundles = allBundles.map((item) => ({
+        bundle_type: String(Number(item.bundleSize)), units: item.units,
+        amount: dataBundleAmount(ratePerMB, item.bundleSize, item.units),
+      }));
+      const amount = sumPaymentAmounts(bundles.map((bundle) => bundle.amount));
+      if (amount < 10000 || amount > 250000) throw new Error("The purchase total must be between KES 10,000 and KES 250,000.");
+      await checkout.startCheckout({
+        package: "Starter", bundles, amount,
+        MSISDN: phoneNumber === "+254" ? undefined : phoneNumber.replace(/^\+/, ""),
       });
-
-      const totalAmount = bundles.reduce((sum, b) => sum + b.amount, 0);
-
-      const paymentResponse = await processPaidPackageRequest(
-        orgId,
-        phoneNumber,
-        "Starter",
-        bundles,
-        totalAmount
-      );
-
-      if (paymentResponse.errors) {
-        throw new Error(paymentResponse.errors._error);
-      }
-      const paymentId = paymentResponse.payment?.id;
-      if (!paymentId) {
-        throw new Error("Payment ID not received");
-      }
-
-      setPaymentError("");
-      const maxAttempts = 30;
-      let attempts = 0;
-
-      const pollPaymentStatus = async () => {
-        try {
-          const payment = await checkPaymentStatus(orgId, paymentId);
-          if (payment.status === "SUCCESS") {
-            if (bundleSize && units) {
-              setCart([...cart, {
-                id: Date.now(),
-                bundleSize,
-                units: parseInt(units)
-              }]);
-            }
-            setShowPaymentModal(false);
-            setPaymentSuccess(true);
-            return;
-          }
-          if (payment.status === "FAILED") {
-            throw new Error(payment.status_desc || "Payment failed");
-          }
-          attempts++;
-          if (attempts < maxAttempts) {
-            setTimeout(pollPaymentStatus, 10000);
-          } else {
-            throw new Error("Payment timeout. Please check your M-Pesa messages.");
-          }
-        } catch (err) {
-          setPaymentError(err.message ?? "Failed to verify payment status");
-          setShowPaymentModal(false);
-          setLoadingPaid(false);
-        }
-      };
-
-      setTimeout(pollPaymentStatus, 5000);
-
-    } catch (err) {
-      setPaymentError(err.message ?? "Payment failed. Please try again.");
-      setShowPaymentModal(false);
-      setLoadingPaid(false);
-    }
+    } catch (err) { setPaymentError(err.message || "Review your purchase details."); }
   };
 
-  const handleTopUpAgain = () => {
-    setPaymentSuccess(false);
-    setCurrentStep(1);
-    setCart([]);
-    setPhoneNumber("+254");
-  };
-
-  const handleExit = () => {
-    router.push("/apps/data/dashboard");
-  };
-
-  // Payment Processing Modal
-  const PaymentModal = () => (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-8 max-w-md w-full mx-4">
-        <div className="flex flex-col items-center justify-center">
-          <div className="w-16 h-16 border-4 border-orange-400 border-t-transparent rounded-full animate-spin mb-6"></div>
-          <h2 className="text-2xl font-semibold text-gray-700 mb-4">
-            Processing Payment
-          </h2>
-          <p className="text-center text-gray-600 mb-4">
-            An STK push has been sent to your phone.
-          </p>
-          <p className="text-center text-gray-600 mb-4">
-            Please check your phone and enter your M-Pesa PIN to complete the transaction.
-          </p>
-          <div className="w-full bg-gray-200 rounded-full h-2 mb-4">
-            <div className="bg-orange-400 h-2 rounded-full animate-pulse" style={{width: '60%'}}></div>
-          </div>
-          <p className="text-sm text-gray-500 text-center">
-            Please wait while we process your payment...
-          </p>
-        </div>
-      </div>
-    </div>
-  );
+  const handleExit = () => router.push("/apps/data/dashboard");
 
   useEffect(() => {
     emailjs.init(process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY);
@@ -302,100 +183,7 @@ const DataUnitsTopupPage = () => {
     }
   };
 
-  if (paymentSuccess) {
-    return (
-      <div className="container mx-auto px-4 py-8 max-w-4xl">
-        <h1 className="text-center text-3xl font-semibold mb-12">
-          Top up your Data Units in 3 Easy Steps
-        </h1>
-
-        {/* Steps Navigation */}
-        <div className="flex items-center justify-center mb-12">
-          {/* Step 1 */}
-          <div className="flex items-center">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold bg-gray-500">
-              1
-            </div>
-            <span className="ml-3 mr-5 text-gray-700">Select A Package</span>
-            <span className="mx-3 text-gray-400">&#10095;</span>
-          </div>
-          {/* Step 2 */}
-          <div className="flex items-center">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold bg-gray-500">
-              2
-            </div>
-            <span className="ml-3 mr-5 text-gray-700">Customize Order</span>
-            <span className="mx-3 text-gray-400">&#10095;</span>
-          </div>
-          {/* Step 3 */}
-          <div className="flex items-center">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold bg-orange-400">
-              3
-            </div>
-            <span className="ml-3 text-gray-700">Review & Pay</span>
-          </div>
-        </div>
-
-        {/* Success Message Container */}
-        <div className="border rounded-lg p-8 mb-12 mx-auto max-w-3xl">
-        <div className="p-8 flex flex-col items-center justify-center">
-          <div className="w-32 h-32 bg-green-500 rounded-full flex items-center justify-center mb-6">
-            <svg
-              className="w-20 h-20 text-white"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="3"
-                d="M5 13l4 4L19 7"
-              />
-            </svg>
-          </div>
-
-          <h2 className="text-2xl font-semibold text-gray-700 mb-4">
-            Payment Successful!
-          </h2>
-          <p className="text-center text-gray-600 mb-4">
-            Your payment has been confirmed. You have received:
-          </p>
-
-          {/* List out each bundle + units */}
-          <ul className="list-disc list-inside mb-12">
-            {cart.map(item => {
-              const mbValue = parseInt(item.bundleSize, 10);
-              return (
-                <li key={item.id} className="text-gray-700">
-                  <span className="font-medium">{mbValue}MB</span> ×{" "}
-                  <span className="font-medium">{item.units}</span>{" "}
-                  unit{item.units > 1 ? "s" : ""}
-                </li>
-              );
-            })}
-          </ul>
-
-          <div className="grid grid-cols-2 gap-4 w-full">
-            <button
-              onClick={handleProceed}
-              className="bg-orange-400 hover:bg-orange-500 text-white font-semibold py-3 px-6 rounded"
-            >
-              Proceed to Campaigns
-            </button>
-            <button
-              onClick={handleExit}
-              className="bg-gray-900 hover:bg-gray-800 text-white font-semibold py-3 px-6 rounded"
-            >
-              Exit
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-    );
-  } else if (freeTrialSuccess){
+  if (freeTrialSuccess) {
     return (
       <div className="container mx-auto px-4 py-8 max-w-4xl">
         <h1 className="text-center text-3xl font-semibold mb-12">
@@ -475,7 +263,8 @@ const DataUnitsTopupPage = () => {
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-4xl">
-      {showPaymentModal && <PaymentModal />}
+      <PaymentAccessNotice access={access} />
+      <CheckoutNotice {...checkout} />
       
       <h1 className="text-center text-3xl font-semibold mb-12">
         Top up your Data Units in 3 Easy Steps
@@ -550,7 +339,7 @@ const DataUnitsTopupPage = () => {
           </div>
           <button
             onClick={handleFreeTrial}
-            disabled={!isTrialEligible || loadingTrial}
+            disabled={!isTrialEligible || loadingTrial || !access.canManage}
             className="bg-[#F58426] hover:bg-orange-500 text-white font-semibold py-3 px-6 rounded w-full cursor-pointer disabled:opacity-50"
           >
             {loadingTrial ? "Processing…" : "Request Now"}
@@ -560,7 +349,7 @@ const DataUnitsTopupPage = () => {
               {trialError}
             </p>
           )}
-          {!checkingTrial && !isTrialEligible && (
+          {!checkingTrial && !isTrialEligible && access.canRead && (
             <p className="mt-2 text-sm text-gray-600 text-center">
               You’ve already used your free trial.
             </p>
@@ -742,7 +531,7 @@ const DataUnitsTopupPage = () => {
             Please confirm your order details before checkout.
           </p>
           <p className="text-gray-600 mb-6">
-            Enter your mobile number to receive a payment prompt on your phone and complete the transaction.
+            Choose your payment method on the secure Paystack checkout page.
           </p>
           {/* Order Summary Card */}
           <div className="border rounded-lg p-6 mb-8">
@@ -780,11 +569,12 @@ const DataUnitsTopupPage = () => {
           {/* Phone Number Input */}
           <div className="mb-8">
             <label className="block text-gray-600 mb-2">
-              Enter Phone Number
+              Phone Number (optional)
             </label>
             <input
               type="text"
               value={phoneNumber}
+              disabled={checkout.busy || !!checkout.checkout}
               onChange={e => setPhoneNumber(e.target.value)}
               className="block w-full bg-white border border-gray-300 rounded py-3 px-4 leading-tight focus:outline-none focus:border-orange-400"
               placeholder="+254"
@@ -794,16 +584,17 @@ const DataUnitsTopupPage = () => {
           <div className="grid grid-cols-2 gap-4">
             <button
               onClick={() => setCurrentStep(2)}
+              disabled={checkout.busy || !!checkout.checkout}
               className="bg-gray-900 hover:bg-gray-800 text-white font-semibold py-3 px-6 rounded"
             >
               Back
             </button>
             <button
               onClick={handlePayment}
-              disabled={loadingPaid || totalCost < 10000 || totalCost > 250000}
+              disabled={checkout.busy || !access.canManage || !canProceed}
               className="bg-orange-400 hover:bg-orange-500 text-white font-semibold py-3 px-6 rounded disabled:opacity-50"
             >
-              {loadingPaid ? "Processing…" : "Pay"}
+              {checkout.busy ? "Opening secure checkout…" : checkout.checkout ? "Continue checkout" : "Pay with Paystack"}
             </button>
           </div>
           {paymentError && <p className="mt-2 text-sm text-red-600">{paymentError}</p>}
@@ -942,4 +733,7 @@ const DataUnitsTopupPage = () => {
   );
 };
 
-export default DataUnitsTopupPage;
+export default function DataUnitsTopupPage() {
+  const orgId = useActiveOrganization();
+  return <DataUnitsTopupForm key={orgId || "no-organization"} orgId={orgId} />;
+}
