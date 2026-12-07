@@ -2,6 +2,10 @@ const messagingBaseUrl = (
     process.env.NEXT_PUBLIC_ZOHARI_URL ||
     "https://messaging-peak-1048592730476.europe-west4.run.app"
 ).replace(/\/+$/, "");
+const paymentBaseUrl = (
+    process.env.NEXT_PUBLIC_BASE_URL ||
+    "https://peakdata-1048592730476.europe-west4.run.app"
+).replace(/\/+$/, "").replace(/\/api\/v2$/, "");
 
 const apiUrl = {
     GET_ACCOUNTS: `${process.env.NEXT_PUBLIC_BASE_URL}/api/v2/organization`,
@@ -33,7 +37,7 @@ const apiUrl = {
     APPROVE_SMS_UNITS: `${messagingBaseUrl}/api/v2/admin/recharge/approve`,
     GET_AIRTIME: `${process.env.NEXT_PUBLIC_BASE_URL}/api/v2/organization`,
     REQUEST_OTP: `${process.env.NEXT_PUBLIC_BASE_URL}/public/request/otp`,
-    MAKE_PAYMENT: `${process.env.NEXT_PUBLIC_BASE_URL}/api/v2/payment`,
+    MAKE_PAYMENT: `${paymentBaseUrl}/api/v2/payment`,
     SMS_MAKE_PAYMENT: `${messagingBaseUrl}/api/v2/payment`,
     SEND_SMS_TEST: `${process.env.NEXT_PUBLIC_TEST_BACKEND_URL}/api/v1/message`,
     BROADCAST_MESSAGE_TEST: `${process.env.NEXT_PUBLIC_TEST_BACKEND_URL}/api/v2/message`,

@@ -7,7 +7,8 @@ const withPWA = withPWAInit({
   skipWaiting: true,
   runtimeCaching: [
     {
-      urlPattern: ({ url }) => url.pathname === '/api/tech-provider/contact-names' || url.pathname.startsWith('/api/tech-provider/directory/') ||
+      urlPattern: ({ url }) => url.pathname === '/api/v2/payment' || url.pathname.startsWith('/api/v2/payment/') ||
+        url.pathname === '/api/tech-provider/contact-names' || url.pathname.startsWith('/api/tech-provider/directory/') ||
         /^\/api\/v2\/meta\/connections\/[^/]+\/(messages|conversations|campaigns|contacts|analytics)(\/|$)/.test(url.pathname),
       handler: 'NetworkOnly',
     },
