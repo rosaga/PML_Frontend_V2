@@ -1,154 +1,59 @@
-import React, { useEffect, useState } from "react";
+"use client";
+
+import React, { useCallback, useState } from "react";
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import AddIcon from "@mui/icons-material/Add";
 import PeakButton from "../button/button";
 import PeakSearch from "../search/search";
-import { format, parseISO } from "date-fns";
 import CreateAirtimeCampaignModal from "../modal/createAirtimeCampaign";
-import { GetAirtimeCampaigns } from "@/app/api/actions/campaigns/campaigns";
+import { GetAirtimeCampaigns } from "@/app/api/actions/airtimeReward/airtimeBulk";
+import { useOrganizationQuery } from "@/lib/airtime/useOrganizationQuery";
+import { useAirtimeAccess } from "@/lib/airtime/useAirtimeAccess";
+import { campaignRecurrence, savedCampaignStart } from "@/lib/airtime/campaign";
 
-const AirtimeCampaignsTable = () => {
+const filterOptions = [
+  { value: "ilike__name", label: "Name" },
+  { value: "ilike__created_by", label: "Created By" },
+  { value: "eq__airtime_amount", label: "Airtime Amt (KES)" },
+];
+
+export default function AirtimeCampaignsTable() {
+  const access = useAirtimeAccess();
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [data, setData] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [searchParams, setSearchParams] = useState({});
-
-  const filterOptions = [
-    { value: "ilike__name", label: "Name" },
-    { value: "ilike__created_by", label: "Created By" },
-    { value: "eq__airtime_amount", label: "Airtime Amt (KES)" },
-  ];
-
-  const handleSearch = (filter, value) => {
-    setSearchParams({ [filter]: value });
-  };
-
-  const handleClearSearch = () => {
-    setSearchParams({});
-  };
-
-  const [paginationModel, setPaginationModel] = React.useState({
-    pageSize: 10,
-    page: 0,
-  });
-
-  // Get org_id
-  let org_id = null;
-  if (typeof window !== "undefined") {
-    org_id = localStorage.getItem("selectedAccountId");
-  }
-
+  const [paginationModel, setPaginationModel] = useState({ pageSize: 20, page: 0 });
+  const load = useCallback(async (orgId) => (await GetAirtimeCampaigns(orgId, paginationModel.page + 1, paginationModel.pageSize, searchParams)).data, [paginationModel.page, paginationModel.pageSize, searchParams]);
+  const query = useOrganizationQuery(load, { enabled: access.canRead, events: "airtime-campaigns-updated" });
+  const search = (filter, value) => { setPaginationModel((previous) => ({ ...previous, page: 0 })); setSearchParams(filter ? { [filter]: value } : {}); };
   const columns = [
-    { field: "id", headerName: "ID", flex: 0.6, minWidth: 90 },
-    { field: "name", headerName: "Campaign Name", flex: 1.2, minWidth: 220 },
-    {
-      field: "group",
-      headerName: "Group Name",
-      flex: 1,
-      minWidth: 200,
-      valueGetter: (params) => {
-        return params?.name;
-      },
-    },
-    {
-      field: "created_at",
-      headerName: "Date Created",
-      flex: 1,
-      minWidth: 170,
-      valueFormatter: (params) => {
-        try {
-          const date = parseISO(params);
-          return format(date, "yyyy-MM-dd HH:mm");
-        } catch (error) {
-          return "Invalid Date";
-        }
-      },
-    },
-    { field: "created_by", headerName: "Created By", flex: 1, minWidth: 250 },
-    { field: "contacts_count", headerName: "Contact Counts", flex: 1, minWidth: 150 },
-    {
-      field: "airtime_amount",
-      headerName: "Airtime Amount (KES)",
-      flex: 1,
-      minWidth: 180,
-    },
+    { field: "id", headerName: "ID", width: 80 },
+    { field: "name", headerName: "Campaign Name", flex: 1, minWidth: 200 },
+    { field: "group", headerName: "Group Name", minWidth: 160, valueGetter: (group) => group?.name || "—" },
+    { field: "airtime_amount", headerName: "KES per recipient", minWidth: 150 },
+    { field: "contacts_count", headerName: "Recipients", minWidth: 110 },
+    { field: "scheduled", headerName: "Saved start (with timezone)", minWidth: 280, valueFormatter: savedCampaignStart },
+    { field: "recurrence", headerName: "Saved recurrence", minWidth: 320, valueGetter: (_value, row) => campaignRecurrence(row) },
+    { field: "created_at", headerName: "Created at", minWidth: 240, valueFormatter: savedCampaignStart },
+    { field: "created_by", headerName: "Created by", minWidth: 200 },
   ];
 
-  // Fetch campaigns
-  const getAirtimeCampaigns = async () => {
-    try {
-      const res = await GetAirtimeCampaigns(
-        org_id,
-        paginationModel.page + 1,
-        paginationModel.pageSize,
-        searchParams
-      );
-      if (res.errors) {
-        console.log("AN ERROR HAS OCCURRED");
-      } else {
-        setLoading(false);
-        setData(res.data.data);
-        setTotal(res.data.count);
-      }
-    } catch (err) {
-      console.log(err);
-    }
-  };
-
-  useEffect(() => {
-    getAirtimeCampaigns();
-  }, [org_id, paginationModel.page, paginationModel.pageSize, isModalOpen, searchParams]);
-
-  const openModal = () => setIsModalOpen(true);
-  const closeModal = () => setIsModalOpen(false);
-
-  return (
-    <>
-      {isModalOpen && <CreateAirtimeCampaignModal closeModal={closeModal} />}
-
-      <div className="flex flex-col md:flex-row items-center justify-between">
-        <p className="mt-4 font-medium text-lg">All Airtime Campaigns</p>
-        <div className="md:ml-auto flex flex-col md:flex-row space-y-4 md:space-y-0 md:space-x-4">
-          <PeakSearch
-            filterOptions={filterOptions}
-            selectedFilter=""
-            onSearch={handleSearch}
-            onClearSearch={handleClearSearch}
-          />
-          <PeakButton
-            buttonText="Create Campaign"
-            icon={AddIcon}
-            className="bg-[#090A29] text-gray-100 text-sm rounded-[2px] px-2 shadow-sm outline-none"
-            onClick={openModal}
-          />
-        </div>
+  return <>
+    {isModalOpen && access.canSend && <CreateAirtimeCampaignModal closeModal={() => setIsModalOpen(false)} />}
+    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <p className="mt-4 text-lg font-medium">All Airtime Campaigns</p>
+      <div className="flex flex-wrap gap-3">
+        {access.canRead && <>
+          <PeakSearch filterOptions={filterOptions} selectedFilter="" onSearch={search} onClearSearch={() => search()} />
+          <button type="button" className="rounded border px-3 text-sm" onClick={query.refresh} disabled={query.loading}>Refresh campaigns</button>
+        </>}
+        {access.canSend && <PeakButton buttonText="Create Campaign" icon={AddIcon} className="rounded bg-[#090A29] px-3 text-sm text-white" onClick={() => setIsModalOpen(true)} />}
       </div>
-
-      <div className="mt-4">
-        <div style={{ width: "100%" }}>
-          <DataGrid
-            rows={data}
-            columns={columns}
-            loading={loading}
-            paginationModel={paginationModel}
-            onPaginationModelChange={setPaginationModel}
-            rowCount={total}
-            paginationMode="server"
-            sx={{
-              "& .MuiDataGrid-columnHeader": {
-                backgroundColor: "#F1F2F3",
-              },
-              "&.MuiDataGrid-root": {
-                border: "none",
-              },
-            }}
-            slots={{ toolbar: GridToolbar }}
-          />
-        </div>
-      </div>
-    </>
-  );
-};
-
-export default AirtimeCampaignsTable;
+    </div>
+    <p className="mt-2 text-sm text-gray-600">Campaigns send a fixed amount per group member. The saved start is the campaign’s original schedule; delivery results appear in Rewards.</p>
+    {!access.orgId ? <p role="alert">Select an organization first.</p> : access.loading ? <p role="status">Checking airtime permissions…</p> : access.error ? <p role="alert" className="text-red-600">{access.error} <button type="button" className="underline" onClick={access.refresh}>Refresh permissions</button></p> : !access.canRead && <p role="alert">You need airtime_rewards:read permission to view campaigns.</p>}
+    {query.error && <p role="alert" className="text-red-600">{query.error}</p>}
+    {access.canRead && <div className="mt-4 w-full">
+      <DataGrid rows={query.data?.data || []} columns={columns} loading={query.loading} autoHeight paginationModel={paginationModel} onPaginationModelChange={setPaginationModel} rowCount={query.data?.count || 0} pageSizeOptions={[10, 20, 50]} paginationMode="server" sx={{ "& .MuiDataGrid-columnHeader": { backgroundColor: "#F1F2F3" }, "&.MuiDataGrid-root": { border: "none" } }} slots={{ toolbar: GridToolbar }} />
+    </div>}
+  </>;
+}
