@@ -35,8 +35,6 @@ import {
   sortedConversations,
   hydrateNamesFromCache,
   fetchInboxMessages,
-  fetchRecentInbound,
-  reconcileUnread,
 } from "@/lib/whatsapp/inbox-cache";
 
 interface Message {
@@ -61,9 +59,6 @@ function signalPmlUnauthorized() {
 }
 
 type ReadFilter = "all" | "unread" | "read";
-
-// How close to the bottom (px) still counts as "reading the latest messages".
-const NEAR_BOTTOM_PX = 150;
 
 // Safe decode — Next.js already decodes route params, and a stray "%" would
 // otherwise throw a URIError during render.
@@ -105,19 +100,11 @@ export default function InboxChatPage() {
   const [sending, setSending] = useState(false);
   const [messageText, setMessageText] = useState("");
 
-  // ── Unread count and scrolling for the open conversation ──────────────────
+  // ── Unread tracking for the open conversation ─────────────────────────────
   const [unreadCount, setUnreadCount] = useState(0);
+  const [firstUnreadId, setFirstUnreadId] = useState<string | null>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  // False until the chat has been scrolled to its latest message once after opening.
-  const hasScrolledOnOpenRef = useRef(false);
-  // Set after sending, so the reload of the thread lands on the newest message.
-  const scrollToLatestRef = useRef(false);
-  // Whether the user is reading the bottom of the chat (not scrolled up into history).
-  const stickToBottomRef = useRef(true);
-
-  const scrollToLatest = (behavior: ScrollBehavior = "instant" as ScrollBehavior) => {
-    messagesEndRef.current?.scrollIntoView({ behavior, block: "end" });
-  };
+  const hasScrolledToUnreadRef = useRef(false);
 
   const patchCacheAsRead = useCallback((targetMobile: string) => {
     if (!organizationId) return;
@@ -142,9 +129,8 @@ export default function InboxChatPage() {
 
   useEffect(() => {
     setUnreadCount(0);
-    hasScrolledOnOpenRef.current = false;
-    scrollToLatestRef.current = false;
-    stickToBottomRef.current = true;
+    setFirstUnreadId(null);
+    hasScrolledToUnreadRef.current = false;
     messageRefs.current = {};
     // Hydrate name from cache immediately — avoids blank header on contacts already looked up
     if (organizationId) {
@@ -171,38 +157,34 @@ export default function InboxChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mobileNo, contextLoading, organizationId, pmlOrganizationId]);
 
-  // Scrolling, WhatsApp-style:
-  // - opening a chat lands on the latest message;
-  // - after sending, the chat jumps to the newest message;
-  // - a message arriving while you read the bottom scrolls into view,
-  //   but never while you are scrolled up reading history.
+  // Scroll to first unread on open (WhatsApp-style), then smooth-scroll on new
+  // messages — but only if the user is already near the bottom.
   useLayoutEffect(() => {
     if (loading || messages.length === 0) return;
 
-    if (!hasScrolledOnOpenRef.current || scrollToLatestRef.current) {
-      hasScrolledOnOpenRef.current = true;
-      scrollToLatestRef.current = false;
-      stickToBottomRef.current = true;
-      scrollToLatest();
+    if (!hasScrolledToUnreadRef.current) {
+      hasScrolledToUnreadRef.current = true;
+      if (firstUnreadId && messageRefs.current[firstUnreadId]) {
+        messageRefs.current[firstUnreadId]?.scrollIntoView({
+          behavior: "instant" as ScrollBehavior,
+          block: "start",
+        });
+        return;
+      }
+      messagesEndRef.current?.scrollIntoView({ behavior: "instant" as ScrollBehavior });
       return;
     }
 
-    if (stickToBottomRef.current) scrollToLatest("smooth");
-  }, [messages, loading]);
-
-  // Remember whether the user is at the bottom, so late-loading images and
-  // new messages keep the latest message in view only when they are.
-  const handleMessagesScroll = () => {
     const el = messagesContainerRef.current;
-    if (!el) return;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-  };
-
-  // An image that finishes loading after the chat opened makes the thread
-  // taller; keep the latest message in view if the user was at the bottom.
-  const handleMediaLoaded = () => {
-    if (stickToBottomRef.current) scrollToLatest();
-  };
+    if (el) {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distanceFromBottom < 150) {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+    } else {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, loading, firstUnreadId]);
 
   // Derive the filtered list — avoids the stale/race condition that existed
   // when it was duplicated in state and clobbered by the poll.
@@ -323,9 +305,8 @@ export default function InboxChatPage() {
           refreshUnreadCount(organizationId);
         }
       } catch (error) {
-        // A failed background refresh must not empty the sidebar: keep the
-        // conversations shown and report the problem.
         setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
+        setRecipients([]);
       }
     } else {
       // No cache — cold load
@@ -340,32 +321,10 @@ export default function InboxChatPage() {
     }
   }, [organizationId, refreshUnreadCount]);
 
-  // ── Read-status sync: correct unread flags changed on other computers.
-  //    The conversation open on this screen always stays read. ─────────────
-  const syncSidebarReadState = useCallback(async () => {
-    if (!organizationId) return;
-    const inbound = await fetchRecentInbound(organizationId);
-    if (!inbound) return; // server unavailable: keep what is shown
-    const cache = readCache(organizationId);
-    if (!cache) return;
-    const map = new Map<string, Recipient>();
-    for (const r of cache.conversations) map.set(r.mobile_no, { ...r });
-    let changed = reconcileUnread(map, inbound);
-    const open = map.get(mobileNo);
-    if (open?.has_unread) {
-      map.set(mobileNo, { ...open, has_unread: false, unread_message_ids: [] });
-      changed = true;
-    }
-    if (!changed) return;
-    const sorted = sortedConversations(map);
-    writeCache(organizationId, { ...cache, conversations: sorted, cachedAt: Date.now() });
-    setRecipients(hydrateNamesFromCache(sorted, organizationId));
-    refreshUnreadCount(organizationId);
-  }, [organizationId, mobileNo, refreshUnreadCount]);
-
   useEffect(() => {
     if (!contextLoading && organizationId) loadSidebarFromCache().catch((error) => {
       setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
+      setRecipients([]);
     });
   }, [contextLoading, organizationId, loadSidebarFromCache]);
 
@@ -377,22 +336,13 @@ export default function InboxChatPage() {
     const interval = setInterval(() => {
       loadSidebarFromCache().catch((error) => {
         setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
+        setRecipients([]);
       });
     }, 15000);
-    // Read status: shortly after opening (once this chat is marked read),
-    // then every minute.
-    const firstSync = setTimeout(() => { syncSidebarReadState(); }, 3000);
-    const readSync = setInterval(() => { syncSidebarReadState(); }, 60000);
-    return () => {
-      clearInterval(interval);
-      clearTimeout(firstSync);
-      clearInterval(readSync);
-    };
-  }, [contextLoading, organizationId, loadSidebarFromCache, syncSidebarReadState]);
+    return () => clearInterval(interval);
+  }, [contextLoading, organizationId, loadSidebarFromCache]);
 
-  // `background` reloads the open thread without the "Loading messages..."
-  // screen, so the conversation stays visible (used after sending).
-  const fetchMessages = async (background = false) => {
+  const fetchMessages = async () => {
     setMessageError("");
     try {
       if (!organizationId) {
@@ -400,10 +350,10 @@ export default function InboxChatPage() {
         return;
       }
 
-      if (!background) setLoading(true);
+      setLoading(true);
       const response = await fetchMessageList(
         `/api/whatsapp/whatsapp-internal/messages/list?eq__mobile_no=${encodeURIComponent(mobileNo)}&page=1&size=200&orderby=created_at DESC`,
-        { headers: { "x-organization-id": organizationId }, cache: "no-store" }
+        { headers: { "x-organization-id": organizationId } }
       );
       const data = await response.json();
 
@@ -416,9 +366,10 @@ export default function InboxChatPage() {
         setMessages(sorted);
         setLoading(false); // Show messages immediately — don't wait for contact name
 
-        // Which inbound messages are still unread — drives the header count
+        // Figure out which inbound messages are still unread — drives header count and scroll
         const unreadMsgs = sorted.filter((m) => m.direction === "INBOUND" && !m.read_at);
         setUnreadCount(unreadMsgs.length);
+        setFirstUnreadId(unreadMsgs.length > 0 ? unreadMsgs[0].id : null);
 
         // Fetch contact name in background — skip if already in name cache
         const authToken = localStorage.getItem("token") ?? "";
@@ -464,10 +415,7 @@ export default function InboxChatPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ message_ids: unreadMsgs.map((m) => m.id) }),
           })
-            .then((res) => {
-              // Only show the conversation as read when the server recorded it;
-              // otherwise this computer would disagree with everyone else's.
-              if (!res.ok) return;
+            .then(() => {
               patchCacheAsRead(mobileNo);
               refreshUnreadCount(organizationId);
             })
@@ -477,8 +425,7 @@ export default function InboxChatPage() {
     } catch (error) {
       const description = error instanceof Error ? error.message : "Failed to load messages.";
       setMessageError(description);
-      // A failed background reload keeps the conversation on screen.
-      if (!background) setMessages([]);
+      setMessages([]);
       toast({ title: "Error", description, variant: "destructive" });
     } finally {
       setLoading(false);
@@ -549,7 +496,6 @@ export default function InboxChatPage() {
 
       const result = await sendMessage(effectiveOrganizationId, payload);
 
-<<<<<<< Updated upstream
       if (result.success || result.data?.record_id) {
         void fetchMessages();
         void loadSidebarFromCache().catch((error) => {
@@ -557,19 +503,6 @@ export default function InboxChatPage() {
         });
       }
       if (!result.success) {
-=======
-      if (result.success) {
-        toast({ title: "Message sent", description: "Your message has been sent successfully" });
-        setMessageText("");
-        setMediaAttachment(null);
-        setTimeout(() => {
-          // Reload the thread in place and land on the message just sent.
-          scrollToLatestRef.current = true;
-          fetchMessages(true);
-          loadSidebarFromCache();
-        }, 1000);
-      } else {
->>>>>>> Stashed changes
         throw new Error(result.error || "Failed to send message");
       }
 
@@ -639,12 +572,11 @@ export default function InboxChatPage() {
     const r = recipients.find((rec) => rec.mobile_no === targetMobile);
     if (!r?.has_unread || !r.unread_message_ids?.length) return;
     try {
-      const res = await fetch("/api/whatsapp/whatsapp-internal/messages/read", {
+      await fetch("/api/whatsapp/whatsapp-internal/messages/read", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message_ids: r.unread_message_ids }),
       });
-      if (!res.ok) return; // not recorded on the server: keep it unread
       patchCacheAsRead(targetMobile);
       refreshUnreadCount(organizationId);
       setRecipients((prev) =>
@@ -854,11 +786,7 @@ export default function InboxChatPage() {
           </div>
 
           {/* Messages Area */}
-          <div
-            ref={messagesContainerRef}
-            onScroll={handleMessagesScroll}
-            className="flex-1 overflow-y-auto bg-gray-50 p-4"
-          >
+          <div ref={messagesContainerRef} className="flex-1 overflow-y-auto bg-gray-50 p-4">
             {loading ? (
               <div className="text-center py-12 text-gray-500">Loading messages...</div>
             ) : messages.length === 0 ? (
@@ -930,7 +858,6 @@ export default function InboxChatPage() {
                                 alt="Image"
                                 className="max-w-full block rounded-lg"
                                 style={{ maxHeight: 300 }}
-                                onLoad={handleMediaLoaded}
                               />
                             ) : documentUrl ? (
                               <a
