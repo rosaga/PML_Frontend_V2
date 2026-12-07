@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import Highcharts from "highcharts";
-import axios from "axios";
-
-import { authHeaders } from "../../../app/api/utils/headers/headers";
+import { Alert } from "@mui/material";
+import { useSmsReport } from "./useSmsReport";
+import { getSmsGraphRows, getSmsReportPeriods, isSmsSuccessful, reportNumber, SMS_MONTH_NAMES, smsPeriodLabel } from "@/lib/sms/reports";
 
 interface SmsEfficiencyVisualizationProps {
   selectedYear: string; 
@@ -66,21 +66,13 @@ const SmsEfficiencyVisualization: React.FC<SmsEfficiencyVisualizationProps> = ({
   const chartRef = useRef<HTMLDivElement>(null);
   const chartInstance = useRef<Highcharts.Chart | null>(null);
 
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [apiData, setApiData] = useState<ApiResponse | null>(null);
-
-  const monthNames = useMemo(
-    () => [
-      "January","February","March","April","May","June",
-      "July","August","September","October","November","December",
-    ],
-    []
-  );
+  const { data: apiData, loading, error, range, refetch } = useSmsReport<ApiResponse>({
+    endpoint: "sms-efficiency-report", selectedYear, selectedMonth,
+  });
 
   const getMonthName = (month: string) => {
     const idx = parseInt(month, 10) - 1;
-    return monthNames[idx] ?? "";
+    return SMS_MONTH_NAMES[idx] ?? "";
   };
 
   const STATUS_SERIES = useMemo(
@@ -101,171 +93,31 @@ const SmsEfficiencyVisualization: React.FC<SmsEfficiencyVisualizationProps> = ({
     []
   );
 
-  const orgId = useMemo(() => {
-    if (typeof window === "undefined") return "";
-    return localStorage.getItem("selectedAccountId") || "";
-  }, []);
-
-  const API_BASE = useMemo(() => {
-
-    return process.env.NEXT_PUBLIC_SMS_API_URL || "https://messaging-peak-1048592730476.europe-west4.run.app/api/v1";
-  }, []);
-
-  const getDateParams = () => {
-    const currentYear = new Date().getFullYear();
-
-    if (!selectedYear) {
-      return {
-        group: "yearly",
-        startDate: `${currentYear - 1}-01-01`,
-        endDate: `${currentYear}-12-31`,
-      };
-    }
-
-    if (selectedYear && !selectedMonth) {
-      return {
-        group: "monthly",
-        startDate: `${selectedYear}-01-01`,
-        endDate: `${selectedYear}-12-31`,
-      };
-    }
-
-    const year = parseInt(selectedYear, 10);
-    const month = parseInt(selectedMonth, 10);
-    const lastDay = new Date(year, month, 0).getDate();
-
-    return {
-      group: "daily",
-      startDate: `${selectedYear}-${selectedMonth.padStart(2, "0")}-01`,
-      endDate: `${selectedYear}-${selectedMonth.padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`,
-    };
-  };
-
-  const fetchEfficiency = async () => {
-    if (!orgId) {
-      setError("Organization ID not found (selectedAccountId missing).");
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    const { group, startDate, endDate } = getDateParams();
-
-    try {
-      const url = `${API_BASE}/organization/${orgId}/sms-efficiency-report?group=${group}&start_date=${startDate}&end_date=${endDate}`;
-
-      const config = await authHeaders();
-      const res = await axios.get(url, config);
-
-      if (res.status === 200 && res.data) {
-        setApiData(res.data);
-      } else {
-        setError("Unexpected response while loading SMS efficiency report.");
-      }
-    } catch (err: any) {
-      console.error(err);
-      const msg =
-        err?.response?.data?.error ||
-        err?.message ||
-        "Failed to fetch SMS efficiency report.";
-      setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchEfficiency();
-  }, [selectedYear, selectedMonth, orgId]);
-
   const chartPayload = useMemo(() => {
-    const { group } = getDateParams();
-
-    let categories: string[] = [];
-    const seriesMap: Record<string, number[]> = {};
-    STATUS_SERIES.forEach((s) => (seriesMap[s.key] = []));
-
-    const safeGraph = apiData?.graph || [];
-
-    if (group === "yearly") {
-      const years = Array.from(new Set(safeGraph.map((g) => g.period))).sort();
-      categories = years.length ? years : [];
-
-      STATUS_SERIES.forEach((s) => (seriesMap[s.key] = new Array(categories.length).fill(0)));
-
-      const idxByYear: Record<string, number> = {};
-      categories.forEach((y, i) => (idxByYear[y] = i));
-
-      safeGraph.forEach((row) => {
-        const i = idxByYear[row.period];
-        if (i === undefined) return;
-        STATUS_SERIES.forEach((s) => {
-          const v = (row as any)[s.key];
-          seriesMap[s.key][i] = typeof v === "number" ? v : 0;
-        });
-      });
-    }
-
-    if (group === "monthly") {
-      categories = monthNames;
-
-      STATUS_SERIES.forEach((s) => (seriesMap[s.key] = new Array(12).fill(0)));
-
-      safeGraph.forEach((row) => {
-        const period = row.period;
-        const parts = period.split("-");
-        if (parts.length !== 2) return;
-        const monthIndex = parseInt(parts[1], 10) - 1;
-        if (monthIndex < 0 || monthIndex > 11) return;
-
-        STATUS_SERIES.forEach((s) => {
-          const v = (row as any)[s.key];
-          seriesMap[s.key][monthIndex] += typeof v === "number" ? v : 0;
-        });
-      });
-    }
-
-    if (group === "daily") {
-      const year = parseInt(selectedYear || "0", 10);
-      const month = parseInt(selectedMonth || "0", 10);
-      const daysInMonth = new Date(year, month, 0).getDate();
-
-      categories = Array.from({ length: daysInMonth }, (_, i) => `${getMonthName(selectedMonth)} ${i + 1}`);
-
-      STATUS_SERIES.forEach((s) => (seriesMap[s.key] = new Array(daysInMonth).fill(0)));
-
-      safeGraph.forEach((row) => {
-        const period = row.period; // YYYY-MM-DD
-        const parts = period.split("-");
-        if (parts.length !== 3) return;
-        const day = parseInt(parts[2], 10);
-        if (day < 1 || day > daysInMonth) return;
-
-        const idx = day - 1;
-        STATUS_SERIES.forEach((s) => {
-          const v = (row as any)[s.key];
-          seriesMap[s.key][idx] += typeof v === "number" ? v : 0;
-        });
-      });
-    }
-
-    return { categories, seriesMap, group };
-  }, [apiData, STATUS_SERIES, monthNames, selectedYear, selectedMonth]);
+    const periods = range ? getSmsReportPeriods(range) : [];
+    const rows = range ? getSmsGraphRows(apiData?.graph ?? [], range) : new Map<string, SmsEfficiencyGraphPoint>();
+    const missingBreakdown = rows.size === 0 && (reportNumber(apiData?.report.total) ?? 0) > 0;
+    const seriesMap: Record<string, (number | null)[]> = {};
+    STATUS_SERIES.forEach((status) => {
+      seriesMap[status.key] = periods.map((period) => missingBreakdown ? null : reportNumber(rows.get(period)?.[status.key as keyof SmsEfficiencyGraphPoint]) ?? 0);
+    });
+    return { categories: range ? periods.map((period) => smsPeriodLabel(period, range.group)) : [], periodRows: periods.map((period) => rows.get(period)), seriesMap, missingBreakdown };
+  }, [apiData, STATUS_SERIES, range]);
 
   const subtitle = useMemo(() => {
     if (!selectedYear) return "Yearly Efficiency Overview";
     if (selectedYear && !selectedMonth) return `Monthly Efficiency for ${selectedYear}`;
     return `Daily Efficiency for ${getMonthName(selectedMonth)} ${selectedYear}`;
-  }, [selectedYear, selectedMonth, monthNames]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedYear, selectedMonth]);
 
   const summary = useMemo(() => {
     const r = apiData?.report;
     return {
-      successful: r?.successful ?? 0,
-      failed: r?.failed ?? 0,
-      total: r?.total ?? 0,
-      successRate: r?.success_rate ?? 0,
+      successful: reportNumber(r?.successful) ?? 0,
+      failed: reportNumber(r?.failed) ?? 0,
+      total: reportNumber(r?.total) ?? 0,
+      successRate: reportNumber(r?.success_rate) ?? 0,
     };
   }, [apiData]);
 
@@ -346,9 +198,11 @@ const SmsEfficiencyVisualization: React.FC<SmsEfficiencyVisualizationProps> = ({
           });
 
 
-          const succNames = new Set(["DeliveredToTerminal", "Success", "SUCCESS", "Accepted for processing", "Received Pending Confirmation", "Recieved Pending Confirmation"]);
-          const successful = counts
-            .filter((c) => succNames.has(c.name))
+          // Use API totals so descriptions without a chart series still count.
+          const row = chartPayload.periodRows[idx];
+          total = reportNumber(row?.total) ?? total;
+          const successful = reportNumber(row?.successful) ?? counts
+            .filter((c) => isSmsSuccessful(c.name))
             .reduce((a, b) => a + b.y, 0);
           const failed = total - successful;
           const rate = total > 0 ? (successful / total) * 100 : 0;
@@ -420,6 +274,7 @@ const SmsEfficiencyVisualization: React.FC<SmsEfficiencyVisualizationProps> = ({
         chartInstance.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiData, loading, error, chartPayload, selectedYear, selectedMonth]);
 
   return (
@@ -437,7 +292,7 @@ const SmsEfficiencyVisualization: React.FC<SmsEfficiencyVisualizationProps> = ({
             <div className="text-red-500 mb-2">⚠️ Error loading data</div>
             <div className="text-sm text-gray-600">{error}</div>
             <button
-              onClick={fetchEfficiency}
+              onClick={refetch}
               className="mt-3 px-4 py-2 bg-[#FF9800] text-white rounded hover:bg-[#F57C00] transition-colors"
             >
               Retry
@@ -452,6 +307,12 @@ const SmsEfficiencyVisualization: React.FC<SmsEfficiencyVisualizationProps> = ({
           style={{ height: "420px", width: "100%" }}
           suppressHydrationWarning={true}
         />
+      )}
+
+      {!loading && !error && apiData && (chartPayload.missingBreakdown || apiData.graph.length === 0) && (
+        <Alert severity="info" className="mt-4">
+          {chartPayload.missingBreakdown ? "Message totals are available, but their breakdown is unavailable for this period." : "No SMS delivery data available for this period."}
+        </Alert>
       )}
 
       {/* Summary Cards */}

@@ -6,48 +6,52 @@ import { Card, CardContent, Typography, Box, CircularProgress } from "@mui/mater
 import SmsConsumptionVisualization from "@/components/dashboard/sms/SmsConsumptionVisualization";
 import SmsBalanceVisualization from "@/components/dashboard/sms/SmsBalanceVisualization";
 import SmsEfficiencyVisualization from "@/components/dashboard/sms/SmsEfficiencyVisualization";
+import { SMS_MONTH_NAMES, SMS_REPORT_START_YEAR } from "@/lib/sms/reports";
+
+const Filters = ({ selectedYear, selectedMonth, onYearChange, onMonthChange }) => {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const years = Array.from({ length: currentYear - SMS_REPORT_START_YEAR + 1 }, (_, i) => SMS_REPORT_START_YEAR + i);
+  return (
+    <div className="mb-4 p-4 border rounded-lg flex space-x-4 items-center">
+      <div>
+        <label htmlFor="yearFilter" className="block text-sm font-medium text-gray-700 mb-2">
+          Year
+        </label>
+        <select id="yearFilter" value={selectedYear} onChange={(e) => onYearChange(e.target.value)} className="p-2 border rounded">
+          <option value="">All Years</option>
+          {years.map((year) => <option key={year} value={String(year)}>{year}</option>)}
+        </select>
+      </div>
+      <div>
+        <label htmlFor="monthFilter" className="block text-sm font-medium text-gray-700 mb-2">
+          Month
+        </label>
+        <select id="monthFilter" value={selectedMonth} disabled={!selectedYear} onChange={(e) => onMonthChange(e.target.value)} className="p-2 border rounded">
+          <option value="">All Months</option>
+          {SMS_MONTH_NAMES.map((month, index) => (
+            <option key={month} value={String(index + 1).padStart(2, "0")} disabled={Number(selectedYear) === currentYear && index > now.getMonth()}>
+              {month}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+};
 
 const SmsReports = () => {
   const [selectedReport, setSelectedReport] = useState(null);
   const [selectedYear, setSelectedYear] = useState("");
   const [selectedMonth, setSelectedMonth] = useState("");
 
-  const generateYearOptions = () => {
-    const options = [{ value: "", label: "All Years" }];
-    const startYear = 2024;
-    const currentYear = new Date().getFullYear();
-    for (let year = startYear; year <= currentYear + 1; year++) {
-      options.push({ value: year.toString(), label: year.toString() });
+  const handleYearChange = (year) => {
+    setSelectedYear(year);
+    const now = new Date();
+    if (!year || (Number(year) === now.getFullYear() && Number(selectedMonth) > now.getMonth() + 1)) {
+      setSelectedMonth("");
     }
-    return options;
   };
-
-  const generateMonthOptions = () => {
-    const options = [{ value: "", label: "All Months" }];
-    const monthNames = [
-      "January",
-      "February",
-      "March",
-      "April",
-      "May",
-      "June",
-      "July",
-      "August",
-      "September",
-      "October",
-      "November",
-      "December",
-    ];
-    for (let i = 0; i < 12; i++) {
-      const monthNumber = i + 1;
-      const monthValue = monthNumber < 10 ? `0${monthNumber}` : `${monthNumber}`;
-      options.push({ value: monthValue, label: monthNames[i] });
-    }
-    return options;
-  };
-
-  const yearOptions = generateYearOptions();
-  const monthOptions = generateMonthOptions();
 
   const handleReportSelect = (report) => {
     if (selectedReport) return;
@@ -58,46 +62,6 @@ const SmsReports = () => {
   const handleBackToReports = () => {
     setSelectedReport(null);
   };
-
-  const Filters = () => (
-    <div className="mb-4 p-4 border rounded-lg flex space-x-4 items-center">
-      <div>
-        <label htmlFor="yearFilter" className="block text-sm font-medium text-gray-700 mb-2">
-          Year
-        </label>
-        <select
-          id="yearFilter"
-          value={selectedYear}
-          onChange={(e) => setSelectedYear(e.target.value)}
-          className="p-2 border rounded"
-        >
-          {yearOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label htmlFor="monthFilter" className="block text-sm font-medium text-gray-700 mb-2">
-          Month
-        </label>
-        <select
-          id="monthFilter"
-          value={selectedMonth}
-          onChange={(e) => setSelectedMonth(e.target.value)}
-          className="p-2 border rounded"
-        >
-          {monthOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
-    </div>
-  );
 
   const Header = ({ title }) => (
     <div className="flex items-center justify-between mb-6">
@@ -123,7 +87,7 @@ const SmsReports = () => {
           <div className="flex flex-col">
             <div className="p-4">
               <Header title="SMS Consumption Report" />
-              <Filters />
+              <Filters selectedYear={selectedYear} selectedMonth={selectedMonth} onYearChange={handleYearChange} onMonthChange={setSelectedMonth} />
 
               <div className="flex flex-col">
                 <div className="p-4 shadow-md rounded-lg">
@@ -145,7 +109,7 @@ const SmsReports = () => {
           <div className="flex flex-col">
             <div className="p-4">
               <Header title="SMS Balance Report" />
-              <Filters />
+              <Filters selectedYear={selectedYear} selectedMonth={selectedMonth} onYearChange={handleYearChange} onMonthChange={setSelectedMonth} />
 
               <div className="flex flex-col">
                 <div className="p-4 shadow-md rounded-lg">
@@ -167,7 +131,7 @@ const SmsReports = () => {
           <div className="flex flex-col">
             <div className="p-4">
               <Header title="SMS Efficiency Report" />
-              <Filters />
+              <Filters selectedYear={selectedYear} selectedMonth={selectedMonth} onYearChange={handleYearChange} onMonthChange={setSelectedMonth} />
 
               <div className="flex flex-col">
                 <div className="p-4 shadow-md rounded-lg">
@@ -224,7 +188,7 @@ const SmsReports = () => {
                           Consumption Report
                         </Typography>
                         <Typography variant="body2" style={{ color: "#4B465C" }}>
-                          Track SMS volume, recipients reached, and consumption trends
+                          Track SMS units consumed per month and year
                         </Typography>
                       </Box>
                     )}
