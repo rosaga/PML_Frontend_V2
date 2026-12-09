@@ -30,7 +30,6 @@ const DataUnitsTopupForm = ({ orgId }) => {
   const [bundleSize, setBundleSize] = useState("");
   const [units, setUnits] = useState("");
   const [totalCost, setTotalCost] = useState(0);
-  const [phoneNumber, setPhoneNumber] = useState("+254");
   const [showGrowthForm, setShowGrowthForm] = useState(false);
   const [industry, setIndustry] = useState("");
   const [useCase, setUseCase] = useState("");
@@ -113,7 +112,7 @@ const DataUnitsTopupForm = ({ orgId }) => {
     setLoadingTrial(true);
     setTrialError("");
     try {
-      await processFreeTrialRequest(orgId, phoneNumber, "FREE TRIAL", [], 0, trialController.current.signal);
+      await processFreeTrialRequest(orgId, "", "FREE TRIAL", [], 0, trialController.current.signal);
       if (!current()) return;
       setFreeTrialSuccess(true);
       setIsTrialEligible(false);
@@ -144,7 +143,6 @@ const DataUnitsTopupForm = ({ orgId }) => {
       if (amount < 10000 || amount > 250000) throw new Error("The purchase total must be between KES 10,000 and KES 250,000.");
       await checkout.startCheckout({
         package: "Starter", bundles, amount,
-        MSISDN: phoneNumber === "+254" ? undefined : phoneNumber.replace(/^\+/, ""),
       });
     } catch (err) { setPaymentError(err.message || "Review your purchase details."); }
   };
@@ -527,12 +525,6 @@ const DataUnitsTopupForm = ({ orgId }) => {
           <h2 className="text-2xl font-semibold text-gray-700 mb-4">
             Order Summary
           </h2>
-          <p className="text-gray-600 mb-2">
-            Please confirm your order details before checkout.
-          </p>
-          <p className="text-gray-600 mb-6">
-            Choose your payment method on the secure Paystack checkout page.
-          </p>
           {/* Order Summary Card */}
           <div className="border rounded-lg p-6 mb-8">
             <h3 className="text-xl font-semibold text-gray-700 mb-4">
@@ -565,20 +557,6 @@ const DataUnitsTopupForm = ({ orgId }) => {
                 </div>
               </div>
             </div>
-          </div>
-          {/* Phone Number Input */}
-          <div className="mb-8">
-            <label className="block text-gray-600 mb-2">
-              Phone Number (optional)
-            </label>
-            <input
-              type="text"
-              value={phoneNumber}
-              disabled={checkout.busy || !!checkout.checkout}
-              onChange={e => setPhoneNumber(e.target.value)}
-              className="block w-full bg-white border border-gray-300 rounded py-3 px-4 leading-tight focus:outline-none focus:border-orange-400"
-              placeholder="+254"
-            />
           </div>
           {/* Action Buttons */}
           <div className="grid grid-cols-2 gap-4">
