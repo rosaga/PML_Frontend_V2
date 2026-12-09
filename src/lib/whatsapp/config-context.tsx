@@ -1,266 +1,187 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
-import type { ApiConfig } from "./whatsapp-api";
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { getToken, hasRole } from "./auth";
+import { removeLegacyWhatsAppCaches, WHATSAPP_ORGANIZATION_KEY } from "./organization-storage";
 import { PeakAccountVerificationError, verifyPeakAccount } from "./peak-account";
+import type { ApiConfig } from "./whatsapp-api";
 import { toast } from "@/hooks/whatsapp/use-toast";
 import { signOutUser } from "@/utils/auth";
 
-// Reads PML auth directly from localStorage — no postMessage needed since
-// the WhatsApp module now lives inside the PML application.
-function getPmlToken(): string {
-  if (typeof window === "undefined") return "";
-  return localStorage.getItem("token") || "";
-}
+const EMPTY_CONFIG: ApiConfig = { wabaId: "", phoneNumberId: "" };
+const INACTIVITY_MS = 20 * 60 * 1000;
 
-function getPmlOrgId(): string {
-  if (typeof window === "undefined") return "";
-  // PML stores the selected org as selectedAccountId
+function getAccountId() {
   return (localStorage.getItem("selectedAccountId") || localStorage.getItem("orgId") || "").trim();
-}
-
-function isPmlTokenExpired(): boolean {
-  const expiry = localStorage.getItem("tokenExpiration");
-  if (!expiry) return false;
-  return Date.now() > parseInt(expiry, 10);
 }
 
 interface ConfigContextType {
   config: ApiConfig;
-  setConfig: (config: ApiConfig) => void;
   isConfigured: boolean;
   isLoading: boolean;
   isVerifying: boolean;
+  isSuperAdmin: boolean;
   organizationId: string;
-  setOrganizationId: (id: string) => void;
-  pmlOrganizationId: string;
   organizationExternalId: string;
-  setOrganizationExternalId: (id: string) => void;
   displayPhoneNumber: string;
-  setDisplayPhoneNumber: (number: string) => void;
+  connectAccount: (id: string, switchAccount?: boolean) => Promise<boolean>;
   pmlTokenExpired: boolean;
   signalPmlUnauthorized: () => void;
-  pmlLoginUrl: () => string;
   signOut: () => void;
 }
 
 const ConfigContext = createContext<ConfigContextType | undefined>(undefined);
 
-// All cache keys are scoped to the PML org ID so switching accounts
-// never bleeds one org's WhatsApp config into another org's session.
-const STORAGE_KEY_PREFIX = "whatsapp-api-config";
-const ORG_EXTERNAL_ID_KEY_PREFIX = "whatsapp-external-id";
-const DISPLAY_PHONE_NUMBER_KEY_PREFIX = "whatsapp-phone";
-
-function orgKey(prefix: string, pmlOrgId: string) {
-  return `${prefix}-${pmlOrgId}`;
-}
-
-// Legacy non-scoped keys — cleared on first load to avoid stale cross-org data.
-const LEGACY_KEYS = [
-  "whatsapp-api-config",
-  "whatsapp-organization-id",
-  "whatsapp-organization-external-id",
-  "whatsapp-display-phone-number",
-];
-
 export function ConfigProvider({ children }: { children: ReactNode }) {
-  const [config, setConfigState] = useState<ApiConfig>({
-    wabaId: "",
-    phoneNumberId: "",
-  });
-  const [organizationId, setOrganizationIdState] = useState("");
-  const organizationIdRef = useRef("");
-  const [pmlOrganizationId, setPmlOrganizationIdState] = useState("");
-  const [organizationExternalId, setOrganizationExternalIdState] = useState("");
-  const [displayPhoneNumber, setDisplayPhoneNumberState] = useState("");
-  const [isConfigured, setIsConfigured] = useState(false);
+  const [organizationId, setOrganizationId] = useState("");
+  const [account, setAccount] = useState<Awaited<ReturnType<typeof verifyPeakAccount>> | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isVerifying, setIsVerifying] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [pmlTokenExpired, setPmlTokenExpired] = useState(false);
-  const lastActivityRef = useRef<number>(Date.now());
-  const INACTIVITY_MS = 20 * 60 * 1000;
+  const [sessionVersion, setSessionVersion] = useState(0);
+  const lastActivityRef = useRef(Date.now());
+  const verificationRef = useRef<AbortController>();
+  const selectionRef = useRef<{ id: string; token: string }>();
 
-  const signOut = useCallback(() => {
-    const pmlOrgId = getPmlOrgId();
-    if (pmlOrgId) {
-      localStorage.removeItem(orgKey(STORAGE_KEY_PREFIX, pmlOrgId));
-      localStorage.removeItem(orgKey(ORG_EXTERNAL_ID_KEY_PREFIX, pmlOrgId));
-      localStorage.removeItem(orgKey(DISPLAY_PHONE_NUMBER_KEY_PREFIX, pmlOrgId));
+  const signalPmlUnauthorized = useCallback(() => setPmlTokenExpired(true), []);
+
+  const connectAccount = useCallback(async (id: string, switchAccount = false) => {
+    const selectedId = id.trim();
+    const token = getToken();
+    if (!selectedId) return false;
+    if (!token) {
+      signalPmlUnauthorized();
+      return false;
     }
-    LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
-    signOutUser();
-  }, []);
+    if (switchAccount ? !hasRole(token, "SuperAdmin") : selectedId !== selectionRef.current?.id) {
+      return false;
+    }
+
+    verificationRef.current?.abort();
+    const controller = new AbortController();
+    verificationRef.current = controller;
+    const baseAccountId = getAccountId();
+    const savedOverride = localStorage.getItem(WHATSAPP_ORGANIZATION_KEY);
+    const isCurrent = () => !controller.signal.aborted && token === getToken() &&
+      baseAccountId === getAccountId() && savedOverride === localStorage.getItem(WHATSAPP_ORGANIZATION_KEY);
+
+    setIsVerifying(true);
+    try {
+      const verified = await verifyPeakAccount(selectedId, token, controller.signal);
+      if (!isCurrent()) return false;
+
+      if (switchAccount) {
+        if (selectedId === baseAccountId) {
+          localStorage.removeItem(WHATSAPP_ORGANIZATION_KEY);
+        } else {
+          localStorage.setItem(WHATSAPP_ORGANIZATION_KEY, selectedId);
+        }
+        selectionRef.current = { id: selectedId, token };
+        setOrganizationId(selectedId);
+      }
+      setAccount(verified);
+      return true;
+    } catch (error) {
+      if (!isCurrent()) return false;
+      const status = error instanceof PeakAccountVerificationError ? error.status : 0;
+      if (status === 401) signalPmlUnauthorized();
+      else {
+        toast({
+          title: status === 403 ? "Access denied" : "Verification failed",
+          description: error instanceof PeakAccountVerificationError ? error.message : "Failed to connect. Please try again.",
+          variant: "destructive",
+        });
+      }
+      return false;
+    } finally {
+      if (verificationRef.current === controller) {
+        verificationRef.current = undefined;
+        setIsVerifying(false);
+      }
+    }
+  }, [signalPmlUnauthorized]);
 
   useEffect(() => {
-    // Clear legacy non-scoped keys on first load — prevents cross-org bleed.
-    LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+    removeLegacyWhatsAppCaches(localStorage);
 
-    const pmlOrgId = getPmlOrgId();
+    const loadSelection = () => {
+      const token = getToken();
+      const admin = hasRole(token, "SuperAdmin");
+      const override = admin ? localStorage.getItem(WHATSAPP_ORGANIZATION_KEY)?.trim() : "";
+      const id = token ? override || getAccountId() : "";
+      if (id === selectionRef.current?.id && token === selectionRef.current?.token) return;
 
-    if (!pmlOrgId) {
-      setIsLoading(false);
-      return;
-    }
-
-    // Read config scoped to the current PML org — a different org will find nothing here.
-    const stored = localStorage.getItem(orgKey(STORAGE_KEY_PREFIX, pmlOrgId));
-    const storedOrgExternalId = localStorage.getItem(orgKey(ORG_EXTERNAL_ID_KEY_PREFIX, pmlOrgId));
-    const storedDisplayPhone = localStorage.getItem(orgKey(DISPLAY_PHONE_NUMBER_KEY_PREFIX, pmlOrgId));
-
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed.wabaId && parsed.phoneNumberId) {
-          setConfigState(parsed.apiKey ? parsed : { ...parsed, businessName: undefined });
-          setIsConfigured(true);
-        } else {
-          setIsConfigured(false);
-        }
-      } catch {
-        setIsConfigured(false);
+      if (token !== selectionRef.current?.token) {
+        setSessionVersion((version) => version + 1);
+        setPmlTokenExpired(!token && !!(selectionRef.current?.token || getAccountId()));
       }
-    } else {
-      setIsConfigured(false);
-    }
+      verificationRef.current?.abort();
+      verificationRef.current = undefined;
+      selectionRef.current = { id, token };
+      setIsSuperAdmin(admin);
+      setOrganizationId(id);
+      setAccount(null);
+      setIsLoading(false);
+      setIsVerifying(false);
+      if (id) void connectAccount(id);
+    };
 
-    setOrganizationIdState(pmlOrgId);
-    organizationIdRef.current = pmlOrgId;
-    setPmlOrganizationIdState(pmlOrgId);
-    if (storedOrgExternalId) setOrganizationExternalIdState(storedOrgExternalId);
-    if (storedDisplayPhone) setDisplayPhoneNumberState(storedDisplayPhone);
+    loadSelection();
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea !== localStorage) return;
+      if (event.key === null || ["token", "selectedAccountId", "orgId", WHATSAPP_ORGANIZATION_KEY].includes(event.key)) {
+        loadSelection();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", loadSelection);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", loadSelection);
+      verificationRef.current?.abort();
+      selectionRef.current = undefined;
+    };
+  }, [connectAccount]);
 
-    setIsLoading(false);
-  }, []);
-
-  // Track user activity
   useEffect(() => {
     const onActivity = () => { lastActivityRef.current = Date.now(); };
     const events = ["mousedown", "mousemove", "keydown", "scroll", "touchstart", "click"];
-    events.forEach((e) => window.addEventListener(e, onActivity, { passive: true }));
-    return () => events.forEach((e) => window.removeEventListener(e, onActivity));
-  }, []);
-
-  // Token expiry check every minute — only fires after 20 minutes of inactivity
-  useEffect(() => {
+    events.forEach((event) => window.addEventListener(event, onActivity, { passive: true }));
     const interval = setInterval(() => {
-      const inactive = Date.now() - lastActivityRef.current;
-      if (inactive >= INACTIVITY_MS && isPmlTokenExpired()) {
-        setPmlTokenExpired(true);
+      const expiry = localStorage.getItem("tokenExpiration");
+      if (expiry && Date.now() > Number(expiry) && Date.now() - lastActivityRef.current >= INACTIVITY_MS) {
+        signalPmlUnauthorized();
       }
     }, 60 * 1000);
-    return () => clearInterval(interval);
-  }, [INACTIVITY_MS]);
-
-  // Auto-verify WhatsApp config when org ID is available
-  useEffect(() => {
-    if (isLoading || !organizationId || (isConfigured && config.businessName !== undefined)) return;
-    let cancelled = false;
-    const selectedOrgId = organizationId.trim();
-    const pmlOrgId = getPmlOrgId();
-    const isCurrent = () => !cancelled && organizationIdRef.current === selectedOrgId && getPmlOrgId() === pmlOrgId;
-
-    const autoVerify = async () => {
-      setIsVerifying(true);
-      try {
-        const token = getPmlToken();
-        if (!token) {
-          if (isCurrent()) setPmlTokenExpired(true);
-          return;
-        }
-        const verified = await verifyPeakAccount(selectedOrgId, token);
-        if (!isCurrent()) return;
-
-        setConfigState(verified.config);
-        localStorage.setItem(orgKey(STORAGE_KEY_PREFIX, selectedOrgId), JSON.stringify(verified.config));
-        setIsConfigured(true);
-
-        setOrganizationExternalIdState(verified.organizationExternalId);
-        localStorage.setItem(orgKey(ORG_EXTERNAL_ID_KEY_PREFIX, selectedOrgId), verified.organizationExternalId);
-        setDisplayPhoneNumberState(verified.displayPhoneNumber);
-        localStorage.setItem(orgKey(DISPLAY_PHONE_NUMBER_KEY_PREFIX, selectedOrgId), verified.displayPhoneNumber);
-      } catch (error) {
-        if (!isCurrent()) return;
-        if (error instanceof PeakAccountVerificationError && error.status === 401) {
-          setPmlTokenExpired(true);
-        } else {
-          toast({
-            title: error instanceof PeakAccountVerificationError && error.status === 403 ? "Access denied" : "Verification Failed",
-            description: error instanceof PeakAccountVerificationError ? error.message : "Failed to connect. Please try again.",
-            variant: "destructive",
-          });
-        }
-      } finally {
-        if (isCurrent()) setIsVerifying(false);
-      }
+    return () => {
+      events.forEach((event) => window.removeEventListener(event, onActivity));
+      clearInterval(interval);
     };
-
-    autoVerify();
-    return () => { cancelled = true; };
-  }, [isLoading, isConfigured, organizationId, config]);
-
-  const setConfig = useCallback((newConfig: ApiConfig) => {
-    setConfigState(newConfig);
-    const selectedOrgId = organizationIdRef.current;
-    if (selectedOrgId) localStorage.setItem(orgKey(STORAGE_KEY_PREFIX, selectedOrgId), JSON.stringify(newConfig));
-    setIsConfigured(!!newConfig.wabaId && !!newConfig.phoneNumberId);
-    setIsVerifying(false);
-  }, []);
-
-  const setOrganizationId = useCallback((id: string) => {
-    const selectedOrgId = id.trim();
-    if (selectedOrgId === organizationIdRef.current) return;
-    organizationIdRef.current = selectedOrgId;
-    setOrganizationIdState(selectedOrgId);
-    setConfigState({ wabaId: "", phoneNumberId: "" });
-    setOrganizationExternalIdState("");
-    setDisplayPhoneNumberState("");
-    setIsConfigured(false);
-    setIsVerifying(false);
-  }, []);
-
-  const setOrganizationExternalId = useCallback((id: string) => {
-    setOrganizationExternalIdState(id);
-    const selectedOrgId = organizationIdRef.current;
-    if (selectedOrgId) {
-      if (id) localStorage.setItem(orgKey(ORG_EXTERNAL_ID_KEY_PREFIX, selectedOrgId), id);
-      else localStorage.removeItem(orgKey(ORG_EXTERNAL_ID_KEY_PREFIX, selectedOrgId));
-    }
-  }, []);
-
-  const setDisplayPhoneNumber = useCallback((number: string) => {
-    setDisplayPhoneNumberState(number);
-    const selectedOrgId = organizationIdRef.current;
-    if (selectedOrgId) {
-      if (number) localStorage.setItem(orgKey(DISPLAY_PHONE_NUMBER_KEY_PREFIX, selectedOrgId), number);
-      else localStorage.removeItem(orgKey(DISPLAY_PHONE_NUMBER_KEY_PREFIX, selectedOrgId));
-    }
-  }, []);
-
-  const signalPmlUnauthorized = useCallback(() => {
-    setPmlTokenExpired(true);
-  }, []);
+  }, [signalPmlUnauthorized]);
 
   return (
     <ConfigContext.Provider value={{
-      config, setConfig, isConfigured, isLoading, isVerifying,
-      organizationId, setOrganizationId,
-      pmlOrganizationId,
-      organizationExternalId, setOrganizationExternalId,
-      displayPhoneNumber, setDisplayPhoneNumber,
-      pmlTokenExpired, signalPmlUnauthorized,
-      pmlLoginUrl: () => "/signin",
-      signOut,
+      config: account?.config ?? EMPTY_CONFIG,
+      isConfigured: account !== null,
+      isLoading,
+      isVerifying,
+      isSuperAdmin,
+      organizationId,
+      organizationExternalId: organizationId,
+      displayPhoneNumber: account?.displayPhoneNumber ?? "",
+      connectAccount,
+      pmlTokenExpired,
+      signalPmlUnauthorized,
+      signOut: signOutUser,
     }}>
-      {children}
+      <Fragment key={`${sessionVersion}:${organizationId}`}>{children}</Fragment>
     </ConfigContext.Provider>
   );
 }
 
 export function useConfig() {
   const context = useContext(ConfigContext);
-  if (!context) {
-    throw new Error("useConfig must be used within a ConfigProvider");
-  }
+  if (!context) throw new Error("useConfig must be used within a ConfigProvider");
   return context;
 }

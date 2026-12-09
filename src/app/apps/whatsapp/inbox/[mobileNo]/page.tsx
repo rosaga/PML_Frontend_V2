@@ -24,18 +24,12 @@ import {
 } from "@/components/whatsapp/ui/alert-dialog";
 import { useTags } from "@/lib/whatsapp/tags-context";
 import { useMessageNotification } from "@/lib/whatsapp/message-context";
-import { persistNames, loadNames } from "@/lib/whatsapp/name-cache";
+import { fetchWhatsAppContact, getContactDisplayName } from "@/lib/whatsapp/contact-api";
 import { getCatalogueOrder } from "@/lib/whatsapp/catalogue-order";
 import { CatalogueOrderCard } from "@/components/whatsapp/messages/catalogue-order-card";
 import {
-  type Recipient,
-  readCache,
-  writeCache,
-  applyMessages,
-  sortedConversations,
-  hydrateNamesFromCache,
-  fetchInboxMessages,
-} from "@/lib/whatsapp/inbox-cache";
+  countUnreadMessages, fetchInboxConversations, markMessagesRead, updateConversationNames, type Recipient,
+} from "@/lib/whatsapp/inbox-conversations";
 
 interface Message {
   id: string;
@@ -51,11 +45,6 @@ interface Message {
   created_at?: string;
   updated_at?: string;
   read_at?: string;
-}
-
-// TODO: replace with your real handler for expired/invalid PML auth tokens
-function signalPmlUnauthorized() {
-  console.warn("PML auth token appears invalid (401) — wire up a real handler here.");
 }
 
 type ReadFilter = "all" | "unread" | "read";
@@ -80,8 +69,8 @@ export default function InboxChatPage() {
   const params = useParams();
   const router = useRouter();
   const { toast } = useToast();
-  const { organizationId, organizationExternalId, pmlOrganizationId, isLoading: contextLoading } = useConfig();
-  const { refreshUnreadCount } = useMessageNotification();
+  const { organizationId, isLoading: contextLoading, signalPmlUnauthorized } = useConfig();
+  const { setUnreadCount: setBadgeCount } = useMessageNotification();
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
 
@@ -92,8 +81,7 @@ export default function InboxChatPage() {
   const [sidebarReadFilter, setSidebarReadFilter] = useState<ReadFilter>("all");
   const [sidebarPage, setSidebarPage] = useState(1);
   const [sidebarPageSize] = useState(25);
-  const sidebarNameFetchedRef = useRef<Set<string>>(new Set());
-  const sidebarNewestAtRef = useRef<string>("");
+  const sidebarRequest = useRef<AbortController>();
 
   const [contactName, setContactName] = useState("");
   const [contactNameLoaded, setContactNameLoaded] = useState(false);
@@ -122,22 +110,7 @@ export default function InboxChatPage() {
   // ── Fetch bookkeeping ─────────────────────────────────────────────────────
   const activeMobileRef = useRef(mobileNo);
   const fetchInFlightRef = useRef(false);
-  const messagesSignatureRef = useRef("");
   const markedReadRef = useRef<Set<string>>(new Set());
-
-  const patchCacheAsRead = useCallback((targetMobile: string) => {
-    if (!organizationId) return;
-    const cache = readCache(organizationId);
-    if (!cache) return;
-    writeCache(organizationId, {
-      ...cache,
-      conversations: cache.conversations.map((r) =>
-        r.mobile_no === targetMobile
-          ? { ...r, has_unread: false, unread_message_ids: [] }
-          : r
-      ),
-    });
-  }, [organizationId]);
 
   const [mediaAttachment, setMediaAttachment] = useState<{ type: "image" | "document"; url: string; filename?: string } | null>(null);
   const [mediaUploading, setMediaUploading] = useState(false);
@@ -167,31 +140,24 @@ export default function InboxChatPage() {
     stickToBottomRef.current = true;
     forceScrollRef.current = true;
     lastMessageIdRef.current = null;
-    messagesSignatureRef.current = "";
-    // Hydrate name from cache immediately — avoids blank header on contacts already looked up
-    if (organizationId) {
-      try {
-        const cached = loadNames(organizationId);
-        if (mobileNo in cached) {
-          const c = cached[mobileNo];
-          const raw = [c.firstName, c.lastName].filter(Boolean).join(" ");
-          setContactName(raw);
-          setContactNameLoaded(true);
-        } else {
-          setContactName("");
-          setContactNameLoaded(false);
-        }
-      } catch {
-        setContactName("");
-        setContactNameLoaded(false);
-      }
-    } else {
-      setContactName("");
-      setContactNameLoaded(false);
-    }
     if (!contextLoading && organizationId) fetchMessages();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mobileNo, contextLoading, organizationId, pmlOrganizationId]);
+  }, [mobileNo, contextLoading, organizationId]);
+
+  useEffect(() => {
+    setContactName("");
+    setContactNameLoaded(false);
+    if (!organizationId || !mobileNo) return;
+    const controller = new AbortController();
+    void fetchWhatsAppContact(organizationId, mobileNo, controller.signal).then(({ status, contact }) => {
+      if (controller.signal.aborted) return;
+      if (status === 401) signalPmlUnauthorized();
+      setContactName(getContactDisplayName(contact));
+    }).catch(() => {}).finally(() => {
+      if (!controller.signal.aborted) setContactNameLoaded(true);
+    });
+    return () => controller.abort();
+  }, [mobileNo, organizationId, signalPmlUnauthorized]);
 
   // Open on the latest message, and keep new messages in view while the user
   // is at the bottom. If they've scrolled up to read older messages, leave
@@ -263,53 +229,22 @@ export default function InboxChatPage() {
   }, [filteredRecipients, sidebarReadFilter, sidebarPage, sidebarPageSize]);
 
   useEffect(() => {
-    if (!pmlOrganizationId || !organizationId) return;
-    const authToken = localStorage.getItem("token") ?? "";
-    if (!authToken) return;
+    if (!organizationId || !visibleSidebarKeys) return;
+    const controller = new AbortController();
 
-    const nameCache = loadNames(organizationId);
-    const toFetch = visibleSidebarKeys
-      .split(",")
-      .filter((no) => {
-        if (!no || sidebarNameFetchedRef.current.has(no)) return false;
-        // Already in name cache (even if empty) — skip the slow API call
-        if (no in nameCache) { sidebarNameFetchedRef.current.add(no); return false; }
-        return true;
-      });
-    if (toFetch.length === 0) return;
-    toFetch.forEach((no) => sidebarNameFetchedRef.current.add(no));
-    toFetch.forEach(async (no) => {
-      try {
-        const r = await fetch(
-          `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}&mobileNo=${encodeURIComponent(no)}`,
-          { headers: { "x-auth-token": authToken } },
-        );
-        if (r.status === 401) { signalPmlUnauthorized(); return; }
-
-        let firstName = "", lastName = "", maybe = false;
-        if (r.ok) {
-          const c = await r.json();
-          const realFirst = c?.first_name || "";
-          const realLast  = c?.last_name  || "";
-          if (realFirst || realLast) {
-            firstName = realFirst; lastName = realLast;
-          } else {
-            firstName = c?.metadata?.FIRSTNAME || "";
-            lastName  = c?.metadata?.LASTNAME  || "";
-            maybe = !!(firstName || lastName);
-          }
+    for (const mobile of visibleSidebarKeys.split(",")) {
+      void fetchWhatsAppContact(organizationId, mobile, controller.signal).then(({ status, contact }) => {
+        if (controller.signal.aborted) return;
+        if (status === 401) {
+          signalPmlUnauthorized();
+          return;
         }
-        const raw = [firstName, lastName].filter(Boolean).join(" ");
-        const name = raw;
-        if (name) {
-          setRecipients((prev) => prev.map((rec) => rec.mobile_no === no ? { ...rec, name } : rec));
-          // Only persist when a name was found — empty entries permanently block future retries
-          const stored = loadNames(organizationId);
-          persistNames(organizationId, { ...stored, [no]: { firstName, lastName, maybe } });
-        }
-      } catch { /* ignore */ }
-    });
-  }, [visibleSidebarKeys, pmlOrganizationId, organizationId]);
+        const name = getContactDisplayName(contact);
+        setRecipients((current) => current.map((row) => row.mobile_no === mobile ? { ...row, name } : row));
+      }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [visibleSidebarKeys, organizationId, signalPmlUnauthorized]);
 
   // Close attach menu when clicking outside
   useEffect(() => {
@@ -323,66 +258,34 @@ export default function InboxChatPage() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showAttachMenu]);
 
-  // Load sidebar conversations from shared cache (same data as inbox list page)
-  const loadSidebarFromCache = useCallback(async () => {
-    if (!organizationId) return;
-
-    const cache = readCache(organizationId);
-    if (cache && cache.conversations.length > 0) {
-      sidebarNewestAtRef.current = cache.newestMessageAt;
-      const hydrated = hydrateNamesFromCache(cache.conversations, organizationId);
-      setRecipients(hydrated);
-      refreshUnreadCount(organizationId);
-      // Background: fetch new messages since cache was built
-      try {
-        const msgs = await fetchInboxMessages(organizationId, { gt__created_at: cache.newestMessageAt });
-        if (msgs.length > 0) {
-          const map = new Map<string, Recipient>();
-          for (const r of hydrated) map.set(r.mobile_no, { ...r });
-          const newestAt = applyMessages(map, msgs, sidebarNewestAtRef.current);
-          sidebarNewestAtRef.current = newestAt;
-          const sorted = hydrateNamesFromCache(sortedConversations(map), organizationId);
-          writeCache(organizationId, { conversations: sortedConversations(map), newestMessageAt: newestAt, cachedAt: Date.now() });
-          setRecipients(sorted);
-          refreshUnreadCount(organizationId);
-        }
-      } catch (error) {
+  const loadSidebar = useCallback(async () => {
+    if (!organizationId || sidebarRequest.current) return;
+    const controller = new AbortController();
+    sidebarRequest.current = controller;
+    try {
+      const next = await fetchInboxConversations(organizationId, controller.signal);
+      if (controller.signal.aborted) return;
+      setRecipients((current) => updateConversationNames(next, current));
+      setBadgeCount(countUnreadMessages(next));
+    } catch (error) {
+      if (!controller.signal.aborted) {
         setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
-        setRecipients([]);
       }
-    } else {
-      // No cache — cold load
-      const msgs = await fetchInboxMessages(organizationId);
-      const map = new Map<string, Recipient>();
-      const newestAt = applyMessages(map, msgs, "");
-      sidebarNewestAtRef.current = newestAt;
-      const sorted = hydrateNamesFromCache(sortedConversations(map), organizationId);
-      writeCache(organizationId, { conversations: sorted, newestMessageAt: newestAt, cachedAt: Date.now() });
-      setRecipients(sorted);
-      refreshUnreadCount(organizationId);
+    } finally {
+      if (sidebarRequest.current === controller) sidebarRequest.current = undefined;
     }
-  }, [organizationId, refreshUnreadCount]);
+  }, [organizationId, setBadgeCount]);
 
-  useEffect(() => {
-    if (!contextLoading && organizationId) loadSidebarFromCache().catch((error) => {
-      setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
-      setRecipients([]);
-    });
-  }, [contextLoading, organizationId, loadSidebarFromCache]);
-
-  // ── Live polling: keep the conversation sidebar (and badge) fresh while
-  // a chat is open, so a new message from someone else shows up without
-  // needing to click into their thread or reload the page ─────────────────
   useEffect(() => {
     if (contextLoading || !organizationId) return;
-    const interval = setInterval(() => {
-      loadSidebarFromCache().catch((error) => {
-        setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
-        setRecipients([]);
-      });
-    }, 15000);
-    return () => clearInterval(interval);
-  }, [contextLoading, organizationId, loadSidebarFromCache]);
+    void loadSidebar();
+    const interval = setInterval(() => void loadSidebar(), 15000);
+    return () => {
+      clearInterval(interval);
+      sidebarRequest.current?.abort();
+      sidebarRequest.current = undefined;
+    };
+  }, [contextLoading, organizationId, loadSidebar]);
 
   // `silent` refreshes (polling, after sending) update the thread in place.
   // Only the first load of a conversation shows "Loading messages...", because
@@ -417,12 +320,7 @@ export default function InboxChatPage() {
           return at - bt;
         });
 
-        // Only re-render when something actually changed (new message or status tick)
-        const signature = sorted.map((m) => `${m.id}:${m.status}`).join("|");
-        if (signature !== messagesSignatureRef.current) {
-          messagesSignatureRef.current = signature;
-          setMessages(sorted);
-        }
+        setMessages(sorted);
         setLoading(false); // Show messages immediately — don't wait for contact name
 
         const unreadMsgs = sorted.filter((m) => m.direction === "INBOUND" && !m.read_at);
@@ -432,44 +330,6 @@ export default function InboxChatPage() {
           setUnreadCount(unreadMsgs.length);
           setFirstUnreadId(unreadMsgs.length > 0 ? unreadMsgs[0].id : null);
 
-          // Fetch contact name in background — skip if already in name cache
-          const authToken = localStorage.getItem("token") ?? "";
-          if (authToken && pmlOrganizationId) {
-            const nameCache = loadNames(organizationId);
-            if (requestedMobile in nameCache) {
-              // Already looked up previously — use cached result, no API call needed
-              setContactNameLoaded(true);
-            } else {
-              fetch(
-                `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}&mobileNo=${encodeURIComponent(requestedMobile)}`,
-                { headers: { "x-auth-token": authToken } },
-              ).then(async (r) => {
-                if (r.status === 401) { signalPmlUnauthorized(); return; }
-                let firstName = "", lastName = "", maybe = false;
-                if (r.ok) {
-                  const c = await r.json();
-                  const realFirst = c?.first_name || "";
-                  const realLast  = c?.last_name  || "";
-                  if (realFirst || realLast) {
-                    firstName = realFirst; lastName = realLast;
-                  } else {
-                    firstName = c?.metadata?.FIRSTNAME || "";
-                    lastName  = c?.metadata?.LASTNAME  || "";
-                    maybe = !!(firstName || lastName);
-                  }
-                }
-                const raw = [firstName, lastName].filter(Boolean).join(" ");
-                if (raw && activeMobileRef.current === requestedMobile) setContactName(raw);
-                // Always persist — marks contact as "already checked" for future navigations
-                const stored = loadNames(organizationId);
-                persistNames(organizationId, { ...stored, [requestedMobile]: { firstName, lastName, maybe } });
-              }).catch(() => { /* ignore */ }).finally(() => {
-                if (activeMobileRef.current === requestedMobile) setContactNameLoaded(true);
-              });
-            }
-          } else {
-            setContactNameLoaded(true);
-          }
         }
 
         // Mark unread inbound messages as read (including ones that arrive
@@ -477,15 +337,8 @@ export default function InboxChatPage() {
         const toMark = unreadMsgs.filter((m) => !markedReadRef.current.has(m.id));
         if (toMark.length > 0) {
           toMark.forEach((m) => markedReadRef.current.add(m.id));
-          fetch("/api/whatsapp/whatsapp-internal/messages/read", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message_ids: toMark.map((m) => m.id) }),
-          })
-            .then(() => {
-              patchCacheAsRead(requestedMobile);
-              refreshUnreadCount(organizationId);
-            })
+          markMessagesRead(toMark.map((message) => message.id))
+            .then(loadSidebar)
             .catch(() => {
               // Let the next refresh try again
               toMark.forEach((m) => markedReadRef.current.delete(m.id));
@@ -502,7 +355,6 @@ export default function InboxChatPage() {
       }
       setMessageError(description);
       setMessages([]);
-      messagesSignatureRef.current = "";
       toast({ title: "Error", description, variant: "destructive" });
     } finally {
       fetchInFlightRef.current = false;
@@ -557,11 +409,10 @@ export default function InboxChatPage() {
     try {
       setSending(true);
 
-      const effectiveOrganizationId = organizationExternalId || organizationId;
       if (contextLoading) {
         throw new Error("Please wait while configuration is loading.");
       }
-      if (!effectiveOrganizationId) {
+      if (!organizationId) {
         throw new Error("Organization ID not found. Please configure it in Settings.");
       }
       let payload: MessagePayload;
@@ -590,15 +441,13 @@ export default function InboxChatPage() {
         };
       }
 
-      const result = await sendMessage(effectiveOrganizationId, payload);
+      const result = await sendMessage(organizationId, payload);
 
       if (result.success || result.data?.record_id) {
         // Show the user their own message at the bottom, even if they had scrolled up
         forceScrollRef.current = true;
         void fetchMessages({ silent: true });
-        void loadSidebarFromCache().catch((error) => {
-          setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
-        });
+        void loadSidebar();
       }
       if (!result.success) {
         throw new Error(result.error || "Failed to send message");
@@ -670,18 +519,13 @@ export default function InboxChatPage() {
     const r = recipients.find((rec) => rec.mobile_no === targetMobile);
     if (!r?.has_unread || !r.unread_message_ids?.length) return;
     try {
-      await fetch("/api/whatsapp/whatsapp-internal/messages/read", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message_ids: r.unread_message_ids }),
-      });
-      patchCacheAsRead(targetMobile);
-      refreshUnreadCount(organizationId);
+      await markMessagesRead(r.unread_message_ids);
       setRecipients((prev) =>
         prev.map((rec) =>
           rec.mobile_no === targetMobile ? { ...rec, has_unread: false, unread_message_ids: [] } : rec,
         ),
       );
+      void loadSidebar();
     } catch {
       /* ignore */
     }

@@ -88,7 +88,7 @@ function ContactsTab() {
     try {
       const res = await fetch(
         `${FLOWBOT_BASE_URL}/contacts?page=${p}&size=${PAGE_SIZE}`,
-        { headers: flowbotHeaders }
+        { cache: "no-store", headers: flowbotHeaders }
       );
       if (res.ok) {
         const data = await res.json();
@@ -199,6 +199,7 @@ function AnalyticsTab({ flows, flowsLoading }: { flows: any[]; flowsLoading: boo
     setError(null);
     try {
       const res = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/analytics`, {
+        cache: "no-store",
         headers: flowbotHeaders,
       });
       if (!res.ok) throw new Error("Failed to fetch analytics");
@@ -322,7 +323,7 @@ function ResponsesTab({ flows, flowsLoading }: { flows: any[]; flowsLoading: boo
     setError(null);
     try {
       const url = `${FLOWBOT_BASE_URL}/flows/${flowId}/responses`;
-      const res = await fetch(url, { headers: flowbotHeaders });
+      const res = await fetch(url, { cache: "no-store", headers: flowbotHeaders });
       if (!res.ok) throw new Error("Failed to fetch responses");
       const data = await res.json();
       setResponses(Array.isArray(data) ? data : []);

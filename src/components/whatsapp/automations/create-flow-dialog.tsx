@@ -916,7 +916,7 @@ export function CreateFlowDialog({
       // API returns 201 empty body — re-fetch to get the new ID
       const listResponse = await fetch(
         `${FLOWBOT_BASE_URL}/flows?eq__organization_id=${organizationExternalId}&page=1&size=1&orderby=created_at%20desc`,
-        { headers: flowbotHeaders }
+        { cache: "no-store", headers: flowbotHeaders }
       );
       if (listResponse.ok) {
         const listData = await listResponse.json();

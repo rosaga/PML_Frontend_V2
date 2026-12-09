@@ -36,7 +36,7 @@ interface TemplateFormProps {
 const MARKETING_FOOTER = "reply STOP to opt out";
 
 export function TemplateForm({ onSuccess, initialData, mode = "create" }: TemplateFormProps) {
-  const { config, isConfigured } = useConfig();
+  const { config, isConfigured, organizationId } = useConfig();
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   
@@ -105,11 +105,11 @@ export function TemplateForm({ onSuccess, initialData, mode = "create" }: Templa
   const [draftSaved, setDraftSaved] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
   
-  const DRAFT_KEY = "template_form_draft";
+  const DRAFT_KEY = `template_form_draft-${organizationId}`;
 
   // Load draft on mount (only for create mode, not edit mode)
   useEffect(() => {
-    if (mode === "create" && !initialData) {
+    if (mode === "create" && !initialData && organizationId) {
       const savedDraft = localStorage.getItem(DRAFT_KEY);
       if (savedDraft) {
         try {
@@ -125,7 +125,7 @@ export function TemplateForm({ onSuccess, initialData, mode = "create" }: Templa
         }
       }
     }
-  }, []);
+  }, [mode, initialData, DRAFT_KEY, organizationId, toast]);
 
   // Update form when initialData changes (e.g., when switching to edit mode)
   useEffect(() => {
@@ -147,6 +147,7 @@ export function TemplateForm({ onSuccess, initialData, mode = "create" }: Templa
   }, [initialData]);
 
   const saveDraft = () => {
+    if (!organizationId) return;
     localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...formData, footerText }));
     setDraftSaved(true);
     toast({

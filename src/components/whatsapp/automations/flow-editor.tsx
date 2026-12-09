@@ -133,7 +133,7 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
       setLoading(true);
 
       // Use list endpoint with eq__id — no single-flow endpoint exists
-      const flowResponse = await fetch(`${FLOWBOT_BASE_URL}/flows?eq__id=${flowId}`, { headers: flowbotHeaders });
+      const flowResponse = await fetch(`${FLOWBOT_BASE_URL}/flows?eq__id=${flowId}`, { cache: "no-store", headers: flowbotHeaders });
       if (!flowResponse.ok) throw new Error(`Flow fetch failed: ${flowResponse.status}`);
       const flowData = await flowResponse.json();
       const flowItem = (flowData.results || [])[0];
@@ -150,7 +150,7 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
       // created and the API will return empty; template nodes are already in state.
       if (initialTemplateNodes.length === 0) {
         try {
-          const nodesResponse = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/linked-nodes`, { headers: flowbotHeaders });
+          const nodesResponse = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/linked-nodes`, { cache: "no-store", headers: flowbotHeaders });
           if (nodesResponse.ok) {
             const nodesData = await nodesResponse.json();
             const nodeList: FlowNode[] = nodesData.nodes || nodesData || [];

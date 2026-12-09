@@ -59,8 +59,9 @@ export function TagsProvider({ children }: { children: ReactNode }) {
 
   // mobileNo → contact_id (needed for backend PATCH calls)
   const contactIdMapRef = useRef<Map<string, number>>(new Map());
+  const primaryTags = useRef(new Map<string, string>());
 
-  // ── localStorage helpers ────────────────────────────────────────────────────
+  // The backend stores one label per contact. Keep custom colors and extra labels locally.
 
   const getColors = useCallback((): Record<string, string> => {
     if (!organizationId) return {};
@@ -72,21 +73,14 @@ export function TagsProvider({ children }: { children: ReactNode }) {
     if (organizationId) localStorage.setItem(`tag-colors-${organizationId}`, JSON.stringify(c));
   }, [organizationId]);
 
-  // TODO: Multi-tag localStorage layer — remove entirely when backend supports multiple labels per contact.
-  // Currently the backend only stores ONE label per contact (single string via PATCH /contact/label).
-  // Once the backend exposes a proper multi-label API, replace getAssignments / saveAssignments with:
-  //   GET  /api/v1/organization/{orgId}/contact/{contactId}/labels  → string[]
-  //   POST /api/v1/organization/{orgId}/contact/{contactId}/labels  → { label }
-  //   DELETE /api/v1/organization/{orgId}/contact/{contactId}/labels/{label}
-  // Also remove the `tag-assignments-${orgId}` localStorage key.
   const getAssignments = useCallback((): TagContact[] => {
     if (!organizationId) return [];
-    try { return JSON.parse(localStorage.getItem(`tag-assignments-${organizationId}`) ?? "[]"); }
+    try { return JSON.parse(localStorage.getItem(`whatsapp-local-tag-assignments-${organizationId}`) ?? "[]"); }
     catch { return []; }
   }, [organizationId]);
 
   const saveAssignments = useCallback((tcs: TagContact[]) => {
-    if (organizationId) localStorage.setItem(`tag-assignments-${organizationId}`, JSON.stringify(tcs));
+    if (organizationId) localStorage.setItem(`whatsapp-local-tag-assignments-${organizationId}`, JSON.stringify(tcs));
   }, [organizationId]);
 
   const requestTags = useCallback(async (options: RequestInit = {}) => {
@@ -108,21 +102,19 @@ export function TagsProvider({ children }: { children: ReactNode }) {
     return data;
   }, [organizationId, signalPmlUnauthorized]);
 
-  // ── Load from backend + merge with localStorage ─────────────────────────────
-
-  const loadFromBackend = useCallback(async () => {
+  const loadFromBackend = useCallback(async (signal: AbortSignal) => {
     if (!organizationId) return;
     setTagsLoading(true);
     setTagsError("");
     try {
       // 1. All label names for this org
-      const labelsData = await requestTags();
+      const labelsData = await requestTags({ signal });
       const labelNames: string[] = Array.isArray(labelsData?.data) ? labelsData.data : [];
 
       // 2. Recent messages → contactId map + single backend label per contact
       const msgsRes = await fetchMessageList(
         `/api/whatsapp/whatsapp-internal/messages/list?page=1&size=500&orderby=created_at%20DESC`,
-        { headers: { "x-organization-id": organizationId } },
+        { headers: { "x-organization-id": organizationId }, signal },
       );
       const msgsData = await msgsRes.json();
       const messages: any[] = Array.isArray(msgsData?.data) ? msgsData.data : [];
@@ -141,7 +133,9 @@ export function TagsProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      if (signal.aborted) return;
       contactIdMapRef.current = newContactIdMap;
+      primaryTags.current = backendLabelMap;
 
       // 3. Build Tag objects — names from backend + locally created, colors from localStorage
       const colors = getColors();
@@ -150,39 +144,32 @@ export function TagsProvider({ children }: { children: ReactNode }) {
         id: name, name, color: colors[name] ?? colorForIndex(i), createdAt: new Date().toISOString(),
       })));
 
-      // 4. Merge assignments:
-      //    - Backend label is authoritative (overrides stale localStorage for the same contact)
-      //    - Purely local tags (no backend label for that contact) are preserved
       const stored = getAssignments();
-
-      // Keep local entries only if they match the backend label, or if the contact has no backend label
-      const merged: TagContact[] = stored.filter((tc) => {
-        const backendLabel = backendLabelMap.get(tc.mobileNo);
-        return !backendLabel || tc.tagId === backendLabel;
-      });
-
-      // Add backend labels for contacts not already represented in merged
-      const mergedKeys = new Set(merged.map((tc) => `${tc.mobileNo}:${tc.tagId}`));
-      for (const [mobileNo, label] of Array.from(backendLabelMap.entries())) {
-        if (!mergedKeys.has(`${mobileNo}:${label}`)) {
-          merged.push({ tagId: label, mobileNo, addedAt: new Date().toISOString() });
+      const merged = [...stored];
+      const storedKeys = new Set(stored.map((assignment) => `${assignment.mobileNo}:${assignment.tagId}`));
+      for (const [mobileNo, tagId] of Array.from(backendLabelMap)) {
+        if (!storedKeys.has(`${mobileNo}:${tagId}`)) {
+          merged.push({ tagId, mobileNo, addedAt: new Date().toISOString() });
         }
       }
-
-      // Persist merged state so backend-seeded contacts survive next refresh
-      saveAssignments(merged);
       setTagContacts(merged);
-
     } catch (error) {
+      if (signal.aborted) return;
       setTagsError(error instanceof Error ? error.message : "Unable to load WhatsApp tags.");
-      setTagContacts(getAssignments());
     } finally {
-      setTagsLoading(false);
+      if (!signal.aborted) setTagsLoading(false);
     }
-  }, [organizationId, getColors, getAssignments, saveAssignments, requestTags]);
+  }, [organizationId, getColors, getAssignments, requestTags]);
 
   useEffect(() => {
-    if (!configLoading && organizationId) loadFromBackend();
+    if (configLoading) return;
+    if (!organizationId) {
+      setTagsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    void loadFromBackend(controller.signal);
+    return () => controller.abort();
   }, [configLoading, organizationId, loadFromBackend]);
 
   // ── Tag CRUD ────────────────────────────────────────────────────────────────
@@ -204,9 +191,8 @@ export function TagsProvider({ children }: { children: ReactNode }) {
   const removeTag = useCallback(
     (tagId: string) => {
       setTags((prev) => prev.filter((t) => t.id !== tagId));
-      const updated = getAssignments().filter((tc) => tc.tagId !== tagId);
-      saveAssignments(updated);
-      setTagContacts(updated);
+      saveAssignments(getAssignments().filter((tc) => tc.tagId !== tagId));
+      setTagContacts((current) => current.filter((tc) => tc.tagId !== tagId));
       const colors = getColors();
       delete colors[tagId];
       saveColors(colors);
@@ -221,24 +207,23 @@ export function TagsProvider({ children }: { children: ReactNode }) {
       const contactId = contactIdMapRef.current.get(mobileNo);
       if (!contactId) return;
 
-      // Persist to localStorage (multi-tag source of truth)
-      const current = getAssignments();
-      if (!current.some((tc) => tc.tagId === tagId && tc.mobileNo === mobileNo)) {
-        const updated = [...current, { tagId, mobileNo, addedAt: new Date().toISOString() }];
-        saveAssignments(updated);
-        setTagContacts(updated);
-      }
-
-      // TODO: Once backend supports multi-label, replace this single PATCH with
-      //       POST /api/v1/organization/{orgId}/contact/{contactId}/labels { label: tagId }
-      //       and remove the localStorage sync above entirely.
       setTagsError("");
       requestTags({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contact_id: contactId, label: tagId }),
-      })
-        .catch((error) => setTagsError(error instanceof Error ? error.message : "Unable to update WhatsApp tags."));
+      }).then(() => {
+        const assignment = { tagId, mobileNo, addedAt: new Date().toISOString() };
+        const sameAssignment = (tc: TagContact) => tc.tagId === tagId && tc.mobileNo === mobileNo;
+        const previousTag = primaryTags.current.get(mobileNo);
+        const extras = getAssignments().filter((tc) => !sameAssignment(tc));
+        if (previousTag && previousTag !== tagId && !extras.some((tc) => tc.mobileNo === mobileNo && tc.tagId === previousTag)) {
+          extras.push({ ...assignment, tagId: previousTag });
+        }
+        saveAssignments(extras);
+        primaryTags.current.set(mobileNo, tagId);
+        setTagContacts((current) => current.some(sameAssignment) ? current : [...current, assignment]);
+      }).catch((error) => setTagsError(error instanceof Error ? error.message : "Unable to update WhatsApp tags."));
     },
     [getAssignments, saveAssignments, requestTags],
   );
@@ -246,28 +231,30 @@ export function TagsProvider({ children }: { children: ReactNode }) {
   const removeContactFromTag = useCallback(
     (mobileNo: string, tagId: string) => {
       const contactId = contactIdMapRef.current.get(mobileNo);
-      if (!contactId) {
-        console.warn("[TagsContext] Cannot remove tag for", mobileNo, "— no contact_id.");
+      if (!contactId) return;
+
+      const keepAssignment = (tc: TagContact) => tc.tagId !== tagId || tc.mobileNo !== mobileNo;
+      if (primaryTags.current.get(mobileNo) !== tagId) {
+        saveAssignments(getAssignments().filter(keepAssignment));
+        setTagContacts((current) => current.filter(keepAssignment));
         return;
       }
-
-      // Remove from localStorage
-      const updated = getAssignments().filter((tc) => !(tc.tagId === tagId && tc.mobileNo === mobileNo));
-      saveAssignments(updated);
-      setTagContacts(updated);
-
-      // TODO: Once backend supports multi-label, replace with
-      //       DELETE /api/v1/organization/{orgId}/contact/{contactId}/labels/{tagId}
-      const remainingTag = updated.find((tc) => tc.mobileNo === mobileNo)?.tagId ?? "";
+      const remainingTag = tagContacts.find((tc) => tc.mobileNo === mobileNo && keepAssignment(tc))?.tagId ?? "";
       setTagsError("");
       requestTags({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contact_id: contactId, label: remainingTag }),
-      })
-        .catch((error) => setTagsError(error instanceof Error ? error.message : "Unable to update WhatsApp tags."));
+      }).then(() => {
+        saveAssignments(getAssignments().filter((tc) =>
+          keepAssignment(tc) && (tc.mobileNo !== mobileNo || tc.tagId !== remainingTag)
+        ));
+        if (remainingTag) primaryTags.current.set(mobileNo, remainingTag);
+        else primaryTags.current.delete(mobileNo);
+        setTagContacts((current) => current.filter(keepAssignment));
+      }).catch((error) => setTagsError(error instanceof Error ? error.message : "Unable to update WhatsApp tags."));
     },
-    [getAssignments, saveAssignments, requestTags],
+    [getAssignments, saveAssignments, requestTags, tagContacts],
   );
 
   // ── Derived getters ─────────────────────────────────────────────────────────

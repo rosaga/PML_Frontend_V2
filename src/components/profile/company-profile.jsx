@@ -21,7 +21,7 @@ function displayValue(value) {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
-export default function CompanyProfile({ withinDashboard = false }) {
+export default function CompanyProfile({ withinDashboard = false, organizationId, requestOptions }) {
   const router = useRouter();
   const pathname = usePathname();
   const [company, setCompany] = useState(null);
@@ -52,7 +52,7 @@ export default function CompanyProfile({ withinDashboard = false }) {
       router.replace("/signin");
       return;
     }
-    const accountId = localStorage.getItem("selectedAccountId");
+    const accountId = organizationId ?? localStorage.getItem("selectedAccountId");
     if (!accountId) {
       setLoading(false);
       setError("Select a company account to view its profile.");
@@ -76,7 +76,7 @@ export default function CompanyProfile({ withinDashboard = false }) {
           if (!account.external_id) throw new Error("The organization external ID is unavailable. Please select another account.");
           externalId = account.external_id;
         }
-        const organizationResponse = await GetOrganization(externalId);
+        const organizationResponse = await GetOrganization(externalId, requestOptions);
         const organization = organizationResponse.data?.data ?? organizationResponse.data;
         if (!organization || typeof organization !== "object" || Array.isArray(organization) || organizationResponse.data?.error) {
           throw new Error(organizationResponse.data?.error || "Unable to load company details. Please try again.");
@@ -88,7 +88,7 @@ export default function CompanyProfile({ withinDashboard = false }) {
             ...organization,
             id: account?.id ?? accountId,
             external_id: externalId,
-            name: organization.name || account?.name || localStorage.getItem("selectedAccountName"),
+            name: organization.name || account?.name || (organizationId === undefined ? localStorage.getItem("selectedAccountName") : ""),
             phone_number: phone,
           });
           setPhoneNumber(phone);
@@ -104,7 +104,7 @@ export default function CompanyProfile({ withinDashboard = false }) {
     }
     loadCompany();
     return () => { cancelled = true; };
-  }, [router, attempt]);
+  }, [router, attempt, organizationId, requestOptions]);
 
   const handleSavePhone = async (event) => {
     event.preventDefault();
@@ -218,7 +218,7 @@ export default function CompanyProfile({ withinDashboard = false }) {
                   {phoneError && <p id="company-phone-error" className="text-sm text-red-600" role="alert">{phoneError}</p>}
                   {phoneSaved && <p className="text-sm text-green-700" role="status">Phone number saved.</p>}
                 </form>
-                <NotificationEmailSetting />
+                <NotificationEmailSetting organizationId={organizationId} requestOptions={requestOptions} />
               </>
             )}
           </section>
@@ -235,7 +235,7 @@ export default function CompanyProfile({ withinDashboard = false }) {
           </section>
         </div>
 
-        {company && !loading && !error && <ProfileResources key={company.id} accountId={company.id} />}
+        {company && !loading && !error && <ProfileResources key={company.id} accountId={company.id} requestOptions={requestOptions} />}
 
         <section aria-labelledby="documents-title">
           <header className="mb-4">

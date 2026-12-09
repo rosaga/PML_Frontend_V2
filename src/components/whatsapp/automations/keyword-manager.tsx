@@ -44,7 +44,7 @@ export function KeywordManager() {
           "eq__organization_id": organizationExternalId,
           "eq__is_active": "true",
         });
-        const response = await fetch(`${FLOWBOT_BASE_URL}/channel-keywords?${params}`, { headers: flowbotHeaders });
+        const response = await fetch(`${FLOWBOT_BASE_URL}/channel-keywords?${params}`, { cache: "no-store", headers: flowbotHeaders });
         if (response.ok) {
           const data = await response.json();
           setKeywords(data.results || []);
@@ -94,7 +94,7 @@ export function KeywordManager() {
 
       // Re-fetch the full list to get server-assigned IDs and linked data
       const listParams = new URLSearchParams({ orderby: "id DESC", "eq__organization_id": organizationExternalId, "eq__is_active": "true" });
-      const listResponse = await fetch(`${FLOWBOT_BASE_URL}/channel-keywords?${listParams}`, { headers: flowbotHeaders });
+      const listResponse = await fetch(`${FLOWBOT_BASE_URL}/channel-keywords?${listParams}`, { cache: "no-store", headers: flowbotHeaders });
       if (listResponse.ok) {
         const data = await listResponse.json();
         setKeywords(data.results || []);

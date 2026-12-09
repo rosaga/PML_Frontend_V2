@@ -12,9 +12,9 @@ import { useConfig } from "@/lib/whatsapp/config-context";
 import { RefreshCw, Building, Loader2 } from "lucide-react";
 
 export function BusinessNameCard() {
-  const { config, setConfig, isConfigured, isVerifying: loading } = useConfig();
+  const { config, connectAccount, organizationId, isConfigured, isVerifying: loading } = useConfig();
   const businessName = config.businessName;
-  const fetchBusinessName = () => setConfig({ ...config, businessName: undefined });
+  const fetchBusinessName = () => void connectAccount(organizationId);
 
   if (!isConfigured) {
     return (

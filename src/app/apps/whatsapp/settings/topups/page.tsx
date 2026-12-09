@@ -286,6 +286,7 @@ class ApiError extends Error {
 
 async function getJSON<T>(url: string, token: string | undefined, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
+    cache: "no-store",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -368,6 +369,7 @@ export default function TopUpsPage() {
       if (!displayPhoneNumber || !config.apiKey) return;
 
       const response = await fetch("/api/whatsapp/balance", {
+        cache: "no-store",
         headers: {
           "x-display-phone-number": displayPhoneNumber,
           "x-api-key": config.apiKey,
