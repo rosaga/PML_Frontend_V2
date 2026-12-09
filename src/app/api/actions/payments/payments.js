@@ -40,7 +40,6 @@ export async function initializePayment({ service, orgId, purchase, signal }) {
   const payload = { amount: paymentAmount(purchase.amount, freeTrial), currency: purchase.currency ?? "KES", callback_url: PAYMENT_RETURN_URL };
   if (purchase.MSISDN) payload.MSISDN = purchase.MSISDN;
   if (purchase.channels !== undefined) payload.channels = purchase.channels;
-  if (service === "AIRTIME" && !payload.MSISDN) throw new Error("Phone number is required.");
   if (service === "DATA") {
     if (!purchase.package || !Array.isArray(purchase.bundles) || !purchase.bundles.length) throw new Error("Select a data package and bundles.");
     payload.package = purchase.package;

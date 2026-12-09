@@ -140,7 +140,6 @@ function PaymentsTable({ org_id }) {
 
   return (
     <div className="lg:ml-64 p-4">
-      <p className="my-4 text-sm text-gray-600">Paystack checkouts remain pending until payment confirmation is available. Review this history before starting another payment.</p>
       {!org_id && <p role="alert" className="mb-4 text-sm text-red-600">Select an organization to view payments. <Link href="/user-orgs" className="underline">Choose an account</Link></p>}
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error} {/sign in/i.test(error) && <Link href="/signin" className="underline">Sign in</Link>}</p>}
       {/* Header + Search */}

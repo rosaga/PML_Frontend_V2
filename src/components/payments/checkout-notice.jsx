@@ -15,7 +15,7 @@ export default function CheckoutNotice({ busy, error, errorStatus, checkout, con
   return (
     <div className="my-5 rounded-lg border border-orange-200 bg-orange-50 p-5 text-sm text-gray-700" role={error ? "alert" : "status"}>
       <p className="font-semibold">{busy ? "Opening secure checkout" : checkout ? "Your checkout is ready" : "Checkout could not be confirmed"}</p>
-      <p className="mt-2">{busy ? "You will choose your payment method on Paystack." : error}</p>
+      {!busy && error && <p className="mt-2">{error}</p>}
       {checkout?.reference && <p className="mt-2 break-all">Reference: {checkout.reference}</p>}
       {!busy && <div className="mt-4 flex flex-wrap gap-4">
         {checkout && <button type="button" onClick={continueCheckout} className="font-semibold text-orange-700 underline">Continue this checkout</button>}

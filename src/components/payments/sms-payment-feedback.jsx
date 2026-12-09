@@ -47,14 +47,14 @@ export default function SmsPaymentFeedback() {
   if (!reference) return null;
   const title = result.state === "success" ? "Payment successful" : result.state === "failure" ? "Payment failed" : result.state === "error" ? "Unable to check payment" : "Awaiting payment confirmation";
   const message = result.state === "success"
-    ? "Your payment has been confirmed. SMS units will be available once the recharge is approved."
+    ? "SMS units will be available once the recharge is approved."
     : result.state === "failure"
-      ? "This payment was not completed. Check your payment history before making another payment."
+      ? "This payment was not completed."
       : result.state === "error"
         ? result.error
         : result.state === "loading"
           ? "Checking the status of your payment."
-          : "We are waiting for confirmation of your payment. You can check again here or view your payment history.";
+          : "Your payment is awaiting confirmation.";
   const close = () => {
     controller.current?.abort();
     router.replace(safeSmsReturnPath(`${pathname}?${searchParams.toString()}${window.location.hash}`), { scroll: false });
@@ -62,7 +62,7 @@ export default function SmsPaymentFeedback() {
   const history = () => router.push(SMS_PAYMENT_HISTORY_PATH);
   return (
     <SmsPaymentDialog title={title} onClose={close} footer={<>
-      <button type="button" className={paymentSecondaryButton} onClick={close}>Close</button>
+      <button type="button" className={paymentSecondaryButton} onClick={close}>Go back</button>
       {["pending", "loading", "error"].includes(result.state)
         ? <button type="button" className={paymentPrimaryButton} onClick={checkStatus} disabled={result.state === "loading"}>{result.state === "loading" ? "Checking..." : "Check status"}</button>
         : <button type="button" className={paymentPrimaryButton} onClick={history}>Payment history</button>}

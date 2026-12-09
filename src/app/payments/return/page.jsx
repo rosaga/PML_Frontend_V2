@@ -13,6 +13,7 @@ import {
 } from "@/lib/payments/checkout";
 
 function ReturnResult({ reference, returnTo }) {
+  const router = useRouter();
   const access = usePaymentAccess();
   const orgId = access.orgId;
   const [result, setResult] = useState({ state: "loading" });
@@ -56,20 +57,25 @@ function ReturnResult({ reference, returnTo }) {
   const visible = result.orgId === orgId && result.reference === reference && result.userId === userId ? result : { state: "loading" };
   const heading = visible.state === "pending" ? "Payment confirmation pending" : visible.state === "loading" ? "Checking payment record" : "Payment result unconfirmed";
   const message = visible.state === "pending"
-    ? "Your payment is awaiting confirmation. Check payment history before making another purchase."
-    : visible.state === "loading" ? "Loading the payment record for your selected organization." : visible.message;
+    ? "Check payment history before trying again."
+    : visible.state === "loading" ? null : visible.message;
   const chooseAccount = `/user-orgs?${new URLSearchParams({ returnTo })}`;
+  const goBack = () => {
+    const path = readPaymentCheckout(reference)?.returnTo;
+    if (path?.startsWith("/apps/") && !path.includes("\\")) router.replace(path);
+    else router.back();
+  };
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4 py-12">
       <section className="w-full max-w-xl rounded-2xl border border-gray-200 bg-white p-8 shadow-sm" aria-labelledby="payment-return-heading">
         <p className="mb-6 font-semibold text-[#001F3D]">Peak Mobile</p>
         <h1 id="payment-return-heading" className="text-2xl font-semibold text-gray-900">{heading}</h1>
-        <p role="status" className="mt-4 leading-7 text-gray-600">{message}</p>
+        {message && <p role="status" className="mt-4 leading-7 text-gray-600">{message}</p>}
         {reference && <p className="mt-5 break-all text-sm text-gray-600">Reference: <span className="font-mono">{reference}</span></p>}
-        {visible.payment && <p className="mt-3 text-sm text-gray-600">Payment ID: {visible.payment.id}</p>}
         <div className="mt-8 flex flex-wrap gap-4">
-          <Link href={PAYMENT_HISTORY_PATH} className="rounded-lg bg-[#001F3D] px-5 py-3 text-sm font-semibold text-white">View payment history</Link>
+          <button type="button" onClick={goBack} className="rounded-lg bg-[#001F3D] px-5 py-3 text-sm font-semibold text-white">Go back</button>
+          <Link href={PAYMENT_HISTORY_PATH} className="px-2 py-3 text-sm font-semibold text-orange-700 underline">View payment history</Link>
           <Link href={chooseAccount} onClick={() => rememberPaymentReturn(returnTo)} className="px-2 py-3 text-sm font-semibold text-orange-700 underline">Choose organization</Link>
           {visible.status === 401 && <Link href={`/signin?${new URLSearchParams({ returnTo })}`} onClick={() => rememberPaymentReturn(returnTo)} className="px-2 py-3 text-sm font-semibold underline">Sign in again</Link>}
         </div>

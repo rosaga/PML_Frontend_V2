@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import { formatMSISDN } from "@/app/api/actions/payments/payments";
 import { useActiveOrganization } from "@/lib/airtime/useOrganizationQuery";
 import usePaymentAccess from "@/lib/payments/usePaymentAccess";
 import useHostedCheckout from "@/lib/payments/useHostedCheckout";
@@ -14,9 +13,7 @@ function AirtimeTopupForm({ orgId }) {
   const [currentStep, setCurrentStep] = useState(1);
   const [airtimeAmount, setAirtimeAmount] = useState("");
   const [totalCost, setTotalCost] = useState(0);
-  const [phoneNumber, setPhoneNumber] = useState("");
   const [amountError, setAmountError] = useState("");
-  const [paymentError, setPaymentError] = useState("");
   const locked = checkout.busy || !!checkout.checkout;
 
   const handleProceedFromAmount = () => {
@@ -26,26 +23,20 @@ function AirtimeTopupForm({ orgId }) {
       if (amount > 250000) throw new Error("Maximum amount is KES 250,000");
       setTotalCost(amount);
       setAmountError("");
-      setCurrentStep(3);
+      setCurrentStep(2);
     } catch (error) { setAmountError(error.message); }
   };
 
   const handlePayment = async () => {
     if (!access.canManage || !orgId) return;
-    setPaymentError("");
-    const MSISDN = formatMSISDN(phoneNumber);
-    if (!/^2547\d{8}$/.test(MSISDN)) {
-      setPaymentError("Please enter a valid Kenyan mobile number (e.g. 0712345678).");
-      return;
-    }
-    await checkout.startCheckout({ amount: totalCost, MSISDN });
+    await checkout.startCheckout({ amount: totalCost });
   };
 
   const formatAmount = (amount) => Number(amount).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-4xl">
-      <h1 className="text-center text-3xl font-semibold mb-12">Top up your Airtime in 3 Easy Steps</h1>
+      <h1 className="text-center text-3xl font-semibold mb-12">Top up your Airtime</h1>
       <PaymentAccessNotice access={access} />
       <CheckoutNotice {...checkout} />
       <div className="flex items-center justify-center mb-12">
@@ -55,7 +46,7 @@ function AirtimeTopupForm({ orgId }) {
           <span className="mx-3 text-gray-400">&#10095;</span>
         </div>
         <div className="flex items-center">
-          <div className={`w-8 h-8 rounded-full flex items-center justify-center text-white font-bold ${currentStep === 3 ? "bg-orange-400" : "bg-gray-300"}`}>3</div>
+          <div className={`w-8 h-8 rounded-full flex items-center justify-center text-white font-bold ${currentStep === 2 ? "bg-orange-400" : "bg-gray-300"}`}>2</div>
           <span className="ml-3 text-gray-700">Review &amp; Pay</span>
         </div>
       </div>
@@ -69,17 +60,13 @@ function AirtimeTopupForm({ orgId }) {
               placeholder="Enter amount (KES 1 - 250,000)" />
             {amountError && <p role="alert" className="text-red-500 text-sm mt-2">{amountError}</p>}
           </div>
-          <div className="bg-gray-100 rounded-lg p-4 mb-6">
-            <p className="text-gray-600 text-sm mb-1"><strong>Minimum:</strong> KES 1</p>
-            <p className="text-gray-600 text-sm mb-1"><strong>Maximum:</strong> KES 250,000</p>
-          </div>
           <div className="grid grid-cols-2 gap-4">
             <button type="button" onClick={() => { setAirtimeAmount(""); setAmountError(""); }} className="bg-gray-900 hover:bg-gray-800 text-white font-semibold py-3 px-6 rounded">Back</button>
             <button type="button" onClick={handleProceedFromAmount} className="bg-orange-400 hover:bg-orange-500 text-white font-semibold py-3 px-6 rounded">Proceed</button>
           </div>
         </div>
       )}
-      {currentStep === 3 && (
+      {currentStep === 2 && (
         <div className="border rounded-lg p-8 mb-12 mx-auto max-w-3xl">
           <h2 className="text-2xl font-semibold text-gray-700 mb-4">Review &amp; Payment</h2>
           <div className="border rounded-lg p-6 mb-8">
@@ -96,16 +83,8 @@ function AirtimeTopupForm({ orgId }) {
               </div>
             </div>
           </div>
-          <p className="mb-6 text-sm text-gray-600">Choose your payment method on the secure Paystack checkout page.</p>
-          <div className="mb-8">
-            <label htmlFor="airtime-phone" className="block text-gray-600 mb-2 font-semibold">Enter Phone Number</label>
-            <input id="airtime-phone" type="tel" autoComplete="tel" value={phoneNumber} disabled={locked}
-              onChange={(event) => { setPhoneNumber(event.target.value); setPaymentError(""); }}
-              className="block w-full bg-white border border-gray-300 rounded py-3 px-4 leading-tight focus:outline-none focus:border-orange-400" placeholder="0712345678" />
-            {paymentError && <p role="alert" className="text-red-500 text-sm mt-2">{paymentError}</p>}
-          </div>
           <div className="grid grid-cols-2 gap-4">
-            <button type="button" onClick={() => { setCurrentStep(1); setPaymentError(""); }} disabled={locked}
+            <button type="button" onClick={() => setCurrentStep(1)} disabled={locked}
               className="bg-gray-900 hover:bg-gray-800 text-white font-semibold py-3 px-6 rounded disabled:opacity-50">Back</button>
             <button type="button" onClick={handlePayment} disabled={checkout.busy || !access.canManage}
               className="bg-orange-400 hover:bg-orange-500 text-white font-semibold py-3 px-6 rounded disabled:bg-gray-400 disabled:cursor-not-allowed">

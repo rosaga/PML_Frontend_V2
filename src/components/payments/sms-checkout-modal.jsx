@@ -11,7 +11,6 @@ import SmsPaymentDialog, { paymentPrimaryButton, paymentSecondaryButton, SmsPaym
 export default function SmsCheckoutModal({ selectedPackage, onClose }) {
   const router = useRouter();
   const [units, setUnits] = useState(String(selectedPackage.minUnits));
-  const [phone, setPhone] = useState("");
   const [step, setStep] = useState("units");
   const [error, setError] = useState("");
   const checkout = useRef(null);
@@ -44,7 +43,7 @@ export default function SmsCheckoutModal({ selectedPackage, onClose }) {
     if (inFlight.current) return;
     let payload;
     try {
-      payload = smsCheckoutPayload({ packageName: selectedPackage.code, units: Number(units), phone });
+      payload = smsCheckoutPayload({ packageName: selectedPackage.code, units: Number(units) });
     } catch (failure) { setError(failure.message); return; }
 
     const orgId = window.localStorage.getItem("selectedAccountId");
@@ -68,7 +67,7 @@ export default function SmsCheckoutModal({ selectedPackage, onClose }) {
     try {
       if (!checkout.current) {
         const returnTo = safeSmsReturnPath(`${window.location.pathname}${window.location.search}${window.location.hash}`);
-        const result = await initializeSmsPayment(orgId, { packageName: selectedPackage.code, units: payload.units, phone, callbackUrl: smsCallbackUrl(window.location.origin, returnTo) });
+        const result = await initializeSmsPayment(orgId, { packageName: selectedPackage.code, units: payload.units, callbackUrl: smsCallbackUrl(window.location.origin, returnTo) });
         checkout.current = { reference: result.reference, accessCode: result.access_code, authorizationUrl: paystackCheckoutUrl(result.authorization_url), orgId, packageTitle: selectedPackage.title, units: payload.units, amount: payload.amount, returnTo };
         saveSmsCheckout(checkout.current);
       }
@@ -129,15 +128,10 @@ export default function SmsCheckoutModal({ selectedPackage, onClose }) {
         </div>
         <div><label htmlFor="sms-checkout-cost" className="mb-2 block text-sm font-medium">Estimated Cost</label><input id="sms-checkout-cost" readOnly value={formatKES(amount)} className={inputClass} /></div>
       </> : <>
-        {busy && <SmsPaymentNotice state="loading">{step === "initializing" ? "Preparing your payment. Please wait." : "Your payment options will open here in a moment."}</SmsPaymentNotice>}
-        {step === "cancelled" && <SmsPaymentNotice state="pending">Checkout was closed before completion. You can continue the same payment when you are ready.</SmsPaymentNotice>}
+        {busy && <SmsPaymentNotice state="loading">{step === "initializing" ? "Preparing payment..." : "Opening checkout..."}</SmsPaymentNotice>}
         {["failure", "unavailable"].includes(step) && <SmsPaymentNotice state="failure">{error}</SmsPaymentNotice>}
         <SmsPaymentSummary packageTitle={selectedPackage.title} units={summary.units} amount={summary.amount} reference={checkout.current?.reference} />
-        {step === "review" && <>
-          <p className="text-sm leading-6 text-gray-600 dark:text-gray-300">Choose your payment method in the Paystack checkout.</p>
-          <div><label htmlFor="sms-checkout-phone" className="mb-2 block text-sm font-medium">Mobile number <span className="font-normal text-gray-500 dark:text-gray-300">(optional)</span></label><input id="sms-checkout-phone" type="tel" autoComplete="tel" value={phone} onChange={(event) => { setPhone(event.target.value); setError(""); }} placeholder="07XX XXX XXX" className={inputClass} /></div>
-          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-        </>}
+        {step === "review" && error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         {["unavailable", "cancelled"].includes(step) && checkout.current?.authorizationUrl && <button type="button" onClick={redirectToCheckout} className="text-sm font-medium text-orange-600 underline underline-offset-4 hover:text-orange-700">Open Paystack checkout page</button>}
         {step === "cancelled" && error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       </>}

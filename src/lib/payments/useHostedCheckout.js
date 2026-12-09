@@ -52,6 +52,7 @@ export default function useHostedCheckout(service, orgId) {
         userId, orgId, externalOrgId: result.organizationExternalId, service,
         reference: result.reference, paymentId: result.payment.id,
         authorizationUrl: result.authorization_url, amount: purchase.amount,
+        returnTo: `${window.location.pathname}${window.location.search}${window.location.hash}`,
       };
       checkout.current = context;
       setReadyCheckout(context);
