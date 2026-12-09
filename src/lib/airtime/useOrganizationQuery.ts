@@ -10,7 +10,7 @@ export function useActiveOrganization() {
 // Airtime uses local React state; scope every result and invalidate late reads.
 export function useOrganizationQuery<T>(
   load: (orgId: string) => Promise<T>,
-  { events = "", pollInterval = 0 }: { events?: string; pollInterval?: number } = {},
+  { events = "", pollInterval = 0, enabled = true }: { events?: string; pollInterval?: number; enabled?: boolean } = {},
 ) {
   const orgId = useActiveOrganization();
   const sequence = useRef({ version: 0 });
@@ -20,7 +20,7 @@ export function useOrganizationQuery<T>(
 
   const refresh = useCallback(async () => {
     const request = ++sequence.current.version;
-    if (!orgId) return;
+    if (!orgId || !enabled) return;
     setResult((previous) => ({ orgId, data: previous.orgId === orgId ? previous.data : null, error: "", loading: true }));
     const current = () => request === sequence.current.version && getActiveOrganizationId() === orgId;
     try {
@@ -29,10 +29,11 @@ export function useOrganizationQuery<T>(
     } catch (error) {
       if (current()) setResult((previous) => ({ ...previous, error: error instanceof Error ? error.message : "Unable to load airtime account data.", loading: false }));
     }
-  }, [orgId, load]);
+  }, [orgId, load, enabled]);
 
   useEffect(() => {
     const counter = sequence.current;
+    if (!enabled || !orgId) return;
     refresh();
     const eventNames = events.split(" ").filter(Boolean);
     const onRefresh = (event: Event) => {
@@ -48,8 +49,8 @@ export function useOrganizationQuery<T>(
       eventNames.forEach((event) => window.removeEventListener(event, onRefresh));
       if (timer !== null) window.clearInterval(timer);
     };
-  }, [refresh, events, pollInterval, orgId]);
+  }, [refresh, events, pollInterval, orgId, enabled]);
 
-  const active = result.orgId === orgId && !!orgId;
-  return { orgId, data: active ? result.data : null, error: active ? result.error : "", loading: !!orgId && (!active || result.loading), refresh };
+  const active = enabled && result.orgId === orgId && !!orgId;
+  return { orgId, data: active ? result.data : null, error: active ? result.error : "", loading: enabled && !!orgId && (!active || result.loading), refresh };
 }

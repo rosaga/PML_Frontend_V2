@@ -64,16 +64,13 @@ export async function messageCountsAction(formValues) {
         console.log("URLSearchParams:", params.toString());
         
         return axios
-            .get(messageCountsUrl, config)
+            .get(messageCountsUrl, { ...config, signal: formValues.signal })
             .then((res) => {
                 console.log("Message counts response:", res);
                 
                 if (!res.data || res.data.TotalMessageCount === null || res.data.TotalMessageCount === undefined) {
                     return {
-                        data: {
-                            TotalMessageCount: 0,
-                            StatusCounts: []
-                        }
+                        errors: { _error: "The SMS service returned invalid message counts. Please retry." }
                     };
                 }
                 

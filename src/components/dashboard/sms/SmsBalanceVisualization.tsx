@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import Highcharts from "highcharts";
-import axios from "axios";
 import { Alert, Box } from "@mui/material";
-import { authHeaders } from "@/app/api/utils/headers/headers";
+import { useSmsReport } from "./useSmsReport";
+import { buildSmsBalanceChart, reportNumber } from "@/lib/sms/reports";
 
 interface SmsUtilizationVisualizationProps {
   selectedYear: string;
@@ -48,197 +48,14 @@ export default function SmsUtilizationVisualization({
   const chartRef = useRef<HTMLDivElement>(null);
   const chartInstance = useRef<Highcharts.Chart | null>(null);
 
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<ApiResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data, loading, error, range, refetch } = useSmsReport<ApiResponse>({
+    endpoint: "sms-utilization-report", selectedYear, selectedMonth, serviceId,
+  });
 
-  const monthNames = useMemo(
-    () => [
-      "January", "February", "March", "April", "May", "June",
-      "July", "August", "September", "October", "November", "December",
-    ],
-    []
-  );
-
-  const getMonthName = (m: string) => {
-    const idx = parseInt(m, 10) - 1;
-    return monthNames[idx] ?? m;
-  };
-
-  const orgId = useMemo(() => {
-    if (typeof window === "undefined") return "";
-    return localStorage.getItem("selectedAccountId") || "";
-  }, []);
-
-  const apiUrlBase =
-    process.env.NEXT_PUBLIC_API_BASE_URL ??
-    "https://messaging-peak-1048592730476.europe-west4.run.app/api/v1";
-
-  const dateParams = useMemo(() => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-
-    if (!selectedYear) {
-      return {
-        group: "yearly",
-        startDate: `${currentYear - 1}-01-01`,
-        endDate: `${currentYear}-12-31`,
-      };
-    }
-
-    if (selectedYear && !selectedMonth) {
-      return {
-        group: "monthly",
-        startDate: `${selectedYear}-01-01`,
-        endDate: `${selectedYear}-12-31`,
-      };
-    }
-
-    const year = selectedYear;
-    const month = selectedMonth.padStart(2, "0");
-    const lastDay = new Date(parseInt(year, 10), parseInt(month, 10), 0).getDate();
-
-    return {
-      group: "daily",
-      startDate: `${year}-${month}-01`,
-      endDate: `${year}-${month}-${String(lastDay).padStart(2, "0")}`,
-    };
-  }, [selectedYear, selectedMonth]);
-
-  const fetchData = async () => {
-    if (!orgId) {
-      setError("Organization ID not found in localStorage (selectedAccountId)");
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const { group, startDate, endDate } = dateParams;
-
-      const url =
-        `${apiUrlBase}/organization/${orgId}/sms-utilization-report` +
-        `?group=${group}&start_date=${startDate}&end_date=${endDate}&service_id=${serviceId}`;
-
-      const config = await authHeaders();
-      const res = await axios.get<ApiResponse>(url, config);
-
-      setData(res.data);
-    } catch (e: any) {
-      console.error(e);
-      setError(
-        e?.response?.data?.error ||
-          e?.message ||
-          "Failed to load SMS utilization report"
-      );
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedYear, selectedMonth, serviceId, orgId]);
-
-  // Build categories + consumed + balance, carry-forward balance for missing periods
   const chartPayload = useMemo(() => {
-    const group = dateParams.group;
-    const graph = data?.graph ?? [];
-
-    let categories: string[] = [];
-    let consumed: number[] = [];
-    let balance: number[] = [];
-
-    if (group === "yearly") {
-      const years = Array.from(new Set(graph.map((g) => g.period))).sort();
-      categories = years;
-
-      consumed = new Array(categories.length).fill(0);
-      balance = new Array(categories.length).fill(0);
-
-      const idx: Record<string, number> = {};
-      categories.forEach((c, i) => (idx[c] = i));
-
-      const hasBal = new Array(categories.length).fill(false);
-
-      graph.forEach((g) => {
-        const i = idx[g.period];
-        if (i === undefined) return;
-        consumed[i] = Number(g.consumed ?? 0);
-        balance[i] = Number(g.balance ?? 0);
-        hasBal[i] = true;
-      });
-
-      let last = 0;
-      for (let i = 0; i < balance.length; i++) {
-        if (!hasBal[i]) balance[i] = last;
-        last = balance[i];
-      }
-    }
-
-    if (group === "monthly") {
-      categories = monthNames;
-
-      consumed = new Array(12).fill(0);
-      balance = new Array(12).fill(0);
-      const hasBal = new Array(12).fill(false);
-
-      graph.forEach((g) => {
-        const parts = (g.period || "").split("-");
-        if (parts.length !== 2) return;
-        const mIdx = parseInt(parts[1], 10) - 1;
-        if (mIdx < 0 || mIdx > 11) return;
-
-        consumed[mIdx] = Number(g.consumed ?? 0);
-        balance[mIdx] = Number(g.balance ?? 0);
-        hasBal[mIdx] = true;
-      });
-
-      let last = 0;
-      for (let i = 0; i < 12; i++) {
-        if (!hasBal[i]) balance[i] = last;
-        last = balance[i];
-      }
-    }
-
-    if (group === "daily") {
-      const year = parseInt(selectedYear || "0", 10);
-      const month = parseInt(selectedMonth || "0", 10);
-      const daysInMonth = new Date(year, month, 0).getDate();
-
-      categories = Array.from(
-        { length: daysInMonth },
-        (_, i) => `${getMonthName(selectedMonth)} ${i + 1}`
-      );
-
-      consumed = new Array(daysInMonth).fill(0);
-      balance = new Array(daysInMonth).fill(0);
-      const hasBal = new Array(daysInMonth).fill(false);
-
-      graph.forEach((g) => {
-        const parts = (g.period || "").split("-");
-        if (parts.length !== 3) return;
-        const day = parseInt(parts[2], 10);
-        if (day < 1 || day > daysInMonth) return;
-
-        const i = day - 1;
-        consumed[i] = Number(g.consumed ?? 0);
-        balance[i] = Number(g.balance ?? 0);
-        hasBal[i] = true;
-      });
-
-      let last = 0;
-      for (let i = 0; i < daysInMonth; i++) {
-        if (!hasBal[i]) balance[i] = last;
-        last = balance[i];
-      }
-    }
-
-    return { categories, consumed, balance, group };
-  }, [data, dateParams.group, monthNames, selectedYear, selectedMonth]);
+    if (!range) return { categories: [], consumed: [], balance: [], balanceHistoryMismatch: false, consumptionBreakdownMissing: false };
+    return buildSmsBalanceChart(data?.graph ?? [], data?.report ?? {}, range);
+  }, [data, range]);
 
   const subtitle = useMemo(() => {
     if (!selectedYear) return "Consumed vs Balance (Yearly)";
@@ -250,11 +67,11 @@ export default function SmsUtilizationVisualization({
   const summary = useMemo(() => {
     const r = data?.report;
     return {
-      rechargedInRange: Number(r?.recharged_in_range ?? 0),
-      consumedInRange: Number(r?.consumed_in_range ?? 0),
-      balanceCurrent: Number(r?.balance_current ?? 0),
-      utilizationRatePct: Number(r?.utilization_rate ?? 0),
-      remainingRatePct: Number(r?.remaining_rate ?? 0),
+      rechargedInRange: reportNumber(r?.recharged_in_range),
+      consumedInRange: reportNumber(r?.consumed_in_range),
+      balanceCurrent: reportNumber(r?.balance_current),
+      utilizationRatePct: reportNumber(r?.utilization_rate),
+      remainingRatePct: reportNumber(r?.remaining_rate),
     };
   }, [data]);
 
@@ -286,11 +103,12 @@ export default function SmsUtilizationVisualization({
         crosshair: true,
         labels: {
           style: { color: "#6B7280" },
-          rotation: dateParams.group === "daily" ? -45 : 0,
+          rotation: range?.group === "daily" ? -45 : 0,
         },
       },
       yAxis: [
         {
+          min: 0,
           title: {
             text: "SMS Units",
             style: { color: "#374151", fontWeight: "600" },
@@ -317,7 +135,7 @@ export default function SmsUtilizationVisualization({
 
           const getVal = (name: string) => {
             const p = pts.find((x) => x?.series?.name === name);
-            return Number(p?.y ?? 0);
+            return reportNumber(p?.y);
           };
 
           const c = getVal("Consumed");
@@ -326,8 +144,8 @@ export default function SmsUtilizationVisualization({
           return `
             <div style="padding:8px;">
               <div style="font-weight:600;margin-bottom:8px;color:#374151;">${label}</div>
-              <div style="color:#374151;">Consumed: <strong>${nf.format(c)}</strong></div>
-              <div style="color:#374151;">Balance: <strong>${nf.format(b)}</strong></div>
+              <div style="color:#374151;">Consumed: <strong>${c === null ? "Unavailable" : nf.format(c)}</strong></div>
+              <div style="color:#374151;">Balance: <strong>${b === null ? "Unavailable" : nf.format(b)}</strong></div>
             </div>
           `;
         },
@@ -352,10 +170,10 @@ export default function SmsUtilizationVisualization({
         },
         {
           name: "Balance",
-          type: "spline",
+          type: "line",
           data: balance,
           color: "#3B82F6",
-          marker: { enabled: false },
+          marker: { enabled: true, radius: 3 },
           lineWidth: 3,
         },
       ],
@@ -373,7 +191,7 @@ export default function SmsUtilizationVisualization({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (loading) return;
+    if (loading || error || !data) return;
 
     const t = setTimeout(() => createChart(), 60);
     return () => {
@@ -384,7 +202,7 @@ export default function SmsUtilizationVisualization({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, subtitle, chartPayload.categories, chartPayload.consumed, chartPayload.balance]);
+  }, [loading, error, data, subtitle, chartPayload]);
 
   const noData =
     !loading &&
@@ -392,7 +210,7 @@ export default function SmsUtilizationVisualization({
     data &&
     (chartPayload.categories.length === 0 ||
       (chartPayload.consumed.every((v) => v === 0) &&
-        chartPayload.balance.every((v) => v === 0)));
+        chartPayload.balance.every((v) => v === null || v === 0)));
 
   return (
     <div className="border-[1.5px] rounded-3xl p-6 mb-4 bg-white">
@@ -409,7 +227,7 @@ export default function SmsUtilizationVisualization({
             <div className="text-red-500 mb-2">⚠️ Error loading report</div>
             <div className="text-sm text-gray-600">{error}</div>
             <button
-              onClick={fetchData}
+              onClick={refetch}
               className="mt-3 px-4 py-2 bg-[#FF9800] text-white rounded hover:bg-[#F57C00] transition-colors"
             >
               Retry
@@ -431,33 +249,49 @@ export default function SmsUtilizationVisualization({
             <div className="bg-green-50 p-4 rounded-lg border border-green-200">
               <div className="text-sm text-green-700 font-medium">Recharged (Selected Period)</div>
               <div className="text-2xl font-bold text-green-800">
-                {nf.format(summary.rechargedInRange)}
+                {summary.rechargedInRange === null ? "Unavailable" : nf.format(summary.rechargedInRange)}
               </div>
             </div>
 
             <div className="bg-orange-50 p-4 rounded-lg border border-orange-200">
               <div className="text-sm text-[#F58426] font-medium">Consumed (Selected Period)</div>
               <div className="text-2xl font-bold text-[#F58426]">
-                {nf.format(summary.consumedInRange)}
+                {summary.consumedInRange === null ? "Unavailable" : nf.format(summary.consumedInRange)}
               </div>
-              <div className="text-xs text-[#F58426] mt-1">
-                Utilization: {summary.utilizationRatePct.toFixed(1)}%
-              </div>
+              {!chartPayload.balanceHistoryMismatch && summary.utilizationRatePct !== null && (
+                <div className="text-xs text-[#F58426] mt-1">
+                  All-time utilization: {summary.utilizationRatePct.toFixed(1)}%
+                </div>
+              )}
             </div>
 
             <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
               <div className="text-sm text-blue-700 font-medium">Current Balance</div>
               <div className="text-2xl font-bold text-blue-800">
-                {nf.format(summary.balanceCurrent)}
+                {summary.balanceCurrent === null ? "Unavailable" : nf.format(summary.balanceCurrent)}
               </div>
-              <div className="text-xs text-blue-700 mt-1">
-                Remaining: {summary.remainingRatePct.toFixed(1)}%
-              </div>
+              {!chartPayload.balanceHistoryMismatch && summary.remainingRatePct !== null && (
+                <div className="text-xs text-blue-700 mt-1">
+                  All-time remaining: {summary.remainingRatePct.toFixed(1)}%
+                </div>
+              )}
             </div>
 
            
           </div>
         </>
+      )}
+
+      {!loading && !error && chartPayload.balanceHistoryMismatch && (
+        <Alert severity="warning" className="mt-4">
+          Historical balances are unavailable because the reported history does not reconcile with the current balance.
+        </Alert>
+      )}
+
+      {!loading && !error && chartPayload.consumptionBreakdownMissing && (
+        <Alert severity="info" className="mt-4">
+          The consumption total is available, but its breakdown is unavailable for this period.
+        </Alert>
       )}
 
       {noData && (

@@ -24,7 +24,7 @@ function MetaFlowSubmissionsContent({
           description="Review submitted responses for this Meta Flow or catalogue"
         />
         <div className="p-6">
-          <MetaFlowSubmissions flowId={flowId} flowName={flowName} metaFlowId={metaFlowId} />
+          <MetaFlowSubmissions backHref="/apps/whatsapp/meta-flows" flowId={flowId} flowName={flowName} metaFlowId={metaFlowId} />
         </div>
       </div>
     </DashboardLayout>
