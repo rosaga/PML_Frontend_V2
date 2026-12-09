@@ -38,7 +38,7 @@ export async function initializePayment({ service, orgId, purchase, signal }) {
   if (!["DATA", "AIRTIME"].includes(service)) throw new Error("Choose data or airtime checkout.");
   const freeTrial = service === "DATA" && purchase.package === "FREE TRIAL";
   const payload = { amount: paymentAmount(purchase.amount, freeTrial), currency: purchase.currency ?? "KES", callback_url: PAYMENT_RETURN_URL };
-  if (purchase.MSISDN) payload.MSISDN = purchase.MSISDN;
+  payload.MSISDN = purchase.MSISDN || "0";
   if (purchase.channels !== undefined) payload.channels = purchase.channels;
   if (service === "DATA") {
     if (!purchase.package || !Array.isArray(purchase.bundles) || !purchase.bundles.length) throw new Error("Select a data package and bundles.");
