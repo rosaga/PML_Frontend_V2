@@ -1,8 +1,21 @@
 const messageText = (value) => typeof value === "string" && value.trim() ? value : "";
 
+function errorDetail(value) {
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value.map(errorDetail).filter(Boolean).join("; ");
+  if (value && typeof value === "object") {
+    if (value.msg || value.message) return errorDetail(value.msg || value.message);
+    return Object.entries(value).map(([field, detail]) => {
+      const message = errorDetail(detail);
+      return message ? (field === "_error" ? message : `${field}: ${message}`) : "";
+    }).filter(Boolean).join("; ");
+  }
+  return "";
+}
+
 export function apiErrorMessage(error, fallback = "Unable to complete the request.") {
   const body = error?.response?.data ?? error?.data ?? error;
-  const message = messageText(body?.error) || messageText(body?.message) || messageText(body?.errors?._error);
+  const message = errorDetail(body?.error) || errorDetail(body?.errors) || errorDetail(body?.msg) || errorDetail(body?.message);
   if (message) return message;
   switch (error?.response?.status ?? error?.status) {
     case 400: return "The request is invalid or the organization account is unavailable.";

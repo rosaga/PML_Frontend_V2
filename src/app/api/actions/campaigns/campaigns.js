@@ -1,6 +1,7 @@
 import axios from 'axios';
 import apiUrl from "../../utils/apiUtils/apiUrl";
 import { authHeaders } from '../../../api/utils/headers/headers';
+export { CreateAirtimeCampaign, GetAirtimeCampaigns } from "../airtimeReward/airtimeBulk";
 
 export async function CreateCampaign(formValues) {
     const newCampaign = {
@@ -147,77 +148,6 @@ export async function CreateCampaign(formValues) {
           _error: 'Network error. Please try again.',
         },
       };
-    }
-  }
-
-  export async function CreateAirtimeCampaign(formValues) {
-      const newCampaign = {
-          name: formValues.name,
-          group_id: formValues.group_id,
-          airtime_amount: formValues.airtime_amount,
-          description: formValues.description,
-          scheduled: formValues.scheduled,
-          content_message: formValues.content_message,
-          sender_id: formValues.sender_id,
-          repeat_count: formValues.repeat_count,
-          repeat_interval: formValues.repeat_interval
-      }
-      
-      const createAirtimeCampaignUrl = `${apiUrl.GET_CONTACTS}/${formValues.org_id}/airtime/campaign`;
-      
-      try {
-          const config = await authHeaders();
-          
-          return axios
-              .post(createAirtimeCampaignUrl, newCampaign, config)
-              .then((res) => {
-                  if (res.data && (res.status === 200 || res.status === 202)) {
-                      console.log("THE RESPONSE IS !!!!!!!!", res)
-                  }
-                  return res;
-              })
-      } catch (error) {
-          if (error.response) {
-              return {
-                  errors: {
-                      _error: 'The Airtime Campaign could not be created.',
-                  },
-              };
-          }
-          return {
-              errors: {
-                  _error: 'Network error. Please try again.',
-              },
-          };
-      }
-  }
-
-  export async function GetAirtimeCampaigns(org_id, page, pageSize, searchParams) {
-    let url = `${apiUrl.GET_CONTACTS}/${org_id}/airtime/campaign?orderby=created_at DESC`;
-    
-    if (page) url += `&page=${page}`;
-    if (pageSize) url += `&size=${pageSize}`;
-    if (searchParams) {
-      const searchParamsString = new URLSearchParams(searchParams).toString();
-      url += `&${searchParamsString}`;
-    }
-
-    try {
-      const config = await authHeaders();
-      const res = await axios.get(url, config);
-      
-      if (res.data && res.status === 200) {
-        console.log("Airtime campaigns retrieved:", res);
-      }
-      
-      return res;
-    } catch (error) {
-      if (error.response) {
-        console.error("Failed to get airtime campaigns:", error.response.data);
-        return error.response;
-      }
-      console.error("Network error:", error);
-      throw error;
     }
   }
 

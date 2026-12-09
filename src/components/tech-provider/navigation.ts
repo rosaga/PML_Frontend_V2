@@ -4,7 +4,6 @@ import {
 } from "lucide-react";
 
 export const TECH_PROVIDER_BASE = "/apps/tech-provider";
-export const TECH_PROVIDER_ORGANIZATION_ID = "5bf6749b-881c-4fe2-94d2-977a6796e9bd";
 
 export const navigationGroups = [
   {
@@ -50,12 +49,12 @@ export const previewRoutes = [
 export function resolveDetailRoute(segments: string[]) {
   const kinds: Record<string, string> = { inbox: "conversation", recipients: "conversation", contacts: "contact", groups: "group", campaigns: "campaign" };
   if (segments.length === 2 && Object.hasOwn(kinds, segments[0]) && segments[1]) return { kind: kinds[segments[0]], id: segments[1] };
-  if (segments.length === 3 && segments[0] === "meta-flows" && segments[1] && segments[2] === "submissions") return { kind: "submissions", id: segments[1] };
+  if (segments.length === 3 && segments[0] === "meta-flows" && /^[1-9]\d*$/.test(segments[1]) && segments[2] === "submissions") return { kind: "submissions", id: segments[1] };
   return null;
 }
 
 export const quickstartFeatures = [
   { name: "WABA Application", description: "Connect your WhatsApp Business Account", path: "embedded-signup", icon: ExternalLink, color: "bg-blue-500/10 text-blue-600" },
   { name: "Templates", description: "Create and manage WhatsApp message templates", path: "templates", icon: FileText, color: "bg-chart-1/10 text-chart-1" },
-  { name: "Bulk Message", description: "Send messages to multiple recipients at once", path: "send?tab=bulk", icon: MessageSquare, color: "bg-chart-3/10 text-chart-3" },
+  { name: "Send Message", description: "Send text, attachments, or an approved template", path: "send", icon: MessageSquare, color: "bg-chart-3/10 text-chart-3" },
 ];

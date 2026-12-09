@@ -14,30 +14,29 @@ import {
   TableRow,
 } from "@/components/whatsapp/ui/table";
 import { useToast } from "@/hooks/whatsapp/use-toast";
-import { useConfig } from "@/lib/whatsapp/config-context";
 import { getMetaFlows, type MetaFlow } from "@/lib/whatsapp/meta-flows-api";
 import { FileText, Loader2, RefreshCw, Search, X } from "lucide-react";
 
 interface MetaFlowListProps {
+  organizationId: string;
+  organizationLoading: boolean;
+  basePath: string;
   type: MetaFlow["type"];
-  refreshTrigger?: number;
 }
 
-export function MetaFlowList({ type, refreshTrigger }: MetaFlowListProps) {
-  const { organizationExternalId, organizationId, isLoading } = useConfig();
+export function MetaFlowList({ organizationId, organizationLoading, basePath, type }: MetaFlowListProps) {
   const { toast } = useToast();
   const [flows, setFlows] = useState<MetaFlow[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchName, setSearchName] = useState("");
 
-  const effectiveOrganizationId = organizationExternalId || organizationId;
   const assetLabel = type === "CATALOGUE" ? "Catalogues" : "Meta Flows";
 
   const fetchFlows = useCallback(async () => {
-    if (!effectiveOrganizationId || isLoading) return;
+    if (!organizationId || organizationLoading) return;
 
     setLoading(true);
-    const result = await getMetaFlows(effectiveOrganizationId, type);
+    const result = await getMetaFlows(organizationId, type);
     setLoading(false);
 
     if (result.success && result.data) {
@@ -49,11 +48,11 @@ export function MetaFlowList({ type, refreshTrigger }: MetaFlowListProps) {
         variant: "destructive",
       });
     }
-  }, [effectiveOrganizationId, isLoading, toast, type, assetLabel]);
+  }, [organizationId, organizationLoading, toast, type, assetLabel]);
 
   useEffect(() => {
     fetchFlows();
-  }, [fetchFlows, refreshTrigger]);
+  }, [fetchFlows]);
 
   const filteredFlows = useMemo(() => {
     const term = searchName.trim().toLowerCase();
@@ -80,7 +79,7 @@ export function MetaFlowList({ type, refreshTrigger }: MetaFlowListProps) {
     }
   };
 
-  if (!effectiveOrganizationId && !isLoading) {
+  if (!organizationId && !organizationLoading) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center">
         <FileText className="h-12 w-12 text-muted-foreground/50" />
@@ -115,7 +114,7 @@ export function MetaFlowList({ type, refreshTrigger }: MetaFlowListProps) {
           </Button>
         )}
 
-        <Button variant="outline" size="sm" onClick={fetchFlows} disabled={loading || isLoading}>
+        <Button variant="outline" size="sm" onClick={fetchFlows} disabled={loading || organizationLoading}>
           <RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           Refresh
         </Button>
@@ -147,7 +146,7 @@ export function MetaFlowList({ type, refreshTrigger }: MetaFlowListProps) {
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Type</TableHead>
-                <TableHead>Meta Flow ID</TableHead>
+                <TableHead>{type === "CATALOGUE" ? "Catalogue ID" : "Meta Flow ID"}</TableHead>
                 <TableHead>CTA</TableHead>
                 <TableHead>Default Screen</TableHead>
                 <TableHead>Status</TableHead>
@@ -157,17 +156,21 @@ export function MetaFlowList({ type, refreshTrigger }: MetaFlowListProps) {
             <TableBody>
               {filteredFlows.map((flow) => {
                 const isMetaFlow = flow.type === "META_FLOW";
-                const recordId = flow.meta_flow_record_id || flow.id;
+                const recordId = flow.meta_flow_record_id;
+                const search = new URLSearchParams({ flowName: flow.flow_name });
+                if (flow.flow_id) search.set("flowId", flow.flow_id);
 
                 return (
                   <TableRow key={flow.id}>
                     <TableCell className="font-medium">
-                      <Link
-                        href={`/apps/whatsapp/meta-flows/${encodeURIComponent(String(recordId))}/submissions?flowName=${encodeURIComponent(flow.flow_name)}${flow.flow_id ? `&flowId=${encodeURIComponent(flow.flow_id)}` : ""}`}
-                        className="text-primary hover:underline"
-                      >
-                        {flow.flow_name}
-                      </Link>
+                      {recordId ? (
+                        <Link
+                          href={`${basePath}/${encodeURIComponent(String(recordId))}/submissions?${search}`}
+                          className="text-primary hover:underline"
+                        >
+                          {flow.flow_name}
+                        </Link>
+                      ) : flow.flow_name}
                       {flow.description ? (
                         <div className="mt-1 max-w-sm truncate text-xs font-normal text-muted-foreground">
                           {flow.description}

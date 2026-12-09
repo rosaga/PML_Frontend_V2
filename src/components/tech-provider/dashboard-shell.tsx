@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight, BarChart3, CheckCircle, ChevronDown, Inbox, LayoutDashboard,
   KeyRound, LayoutGrid, Loader2, LogOut, Menu, PlugZap, X,
@@ -12,32 +12,54 @@ import { Badge } from "@/components/whatsapp/ui/badge";
 import { cn } from "@/lib/whatsapp/utils";
 import { getToken, signOutUser } from "@/utils/auth";
 import { getUserInfo } from "@/utils/decodeToken";
-import { navigationGroups, TECH_PROVIDER_BASE as BASE, TECH_PROVIDER_ORGANIZATION_ID } from "./navigation";
+import { navigationGroups, TECH_PROVIDER_BASE as BASE } from "./navigation";
+import { useTechProviderAccount } from "@/lib/tech-provider/use-account";
+import type { TechProviderAccount } from "@/lib/tech-provider/account-api";
 
-const WorkspaceContext = createContext({ connected: false, markConnected: () => {} });
+const WorkspaceContext = createContext<{
+  organizationId: string;
+  account: TechProviderAccount | null;
+  accountLoading: boolean;
+  accountError: string;
+  refreshAccount: () => void;
+  connected: boolean;
+  markConnected: () => void;
+}>({ organizationId: "", account: null, accountLoading: true, accountError: "", refreshAccount: () => {}, connected: false, markConnected: () => {} });
 export const useTechProviderWorkspace = () => useContext(WorkspaceContext);
 
 // Deliberately independent of Bulk WhatsApp's account, polling and WebSocket providers.
 export function TechProviderShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [authorized, setAuthorized] = useState(false);
+  const [organizationId, setOrganizationId] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const markConnected = useCallback(() => setConnected(true), []);
+  const accountState = useTechProviderAccount(organizationId);
+  const connected = accountState.account?.is_active === true;
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (!getToken()) return;
-    if (localStorage.getItem("selectedAccountId") !== TECH_PROVIDER_ORGANIZATION_ID) {
-      router.replace("/miniapp");
-      return;
-    }
-    setAuthorized(true);
-    setMobileOpen(false);
-    const activeGroup = navigationGroups.find((group) => group.items.some((item) => pathname === `${BASE}/${item.path}`));
-    if (activeGroup) setExpanded((previous) => ({ ...previous, [activeGroup.label]: true }));
+    const syncOrganization = () => {
+      if (!getToken()) { setOrganizationId(""); return; }
+      const selected = localStorage.getItem("selectedAccountId") || "";
+      setOrganizationId(selected);
+      if (!selected) router.replace("/user-orgs");
+    };
+    syncOrganization();
+    window.addEventListener("storage", syncOrganization);
+    window.addEventListener("focus", syncOrganization);
+    window.addEventListener("pageshow", syncOrganization);
+    return () => {
+      window.removeEventListener("storage", syncOrganization);
+      window.removeEventListener("focus", syncOrganization);
+      window.removeEventListener("pageshow", syncOrganization);
+    };
   }, [pathname, router]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    const activeGroup = navigationGroups.find((group) => group.items.some((item) => (pathname === `${BASE}/${item.path}` || pathname.startsWith(`${BASE}/${item.path}/`))));
+    if (activeGroup) setExpanded((previous) => ({ ...previous, [activeGroup.label]: true }));
+  }, [pathname]);
 
   useEffect(() => {
     const open = () => setMobileOpen(true);
@@ -57,7 +79,7 @@ export function TechProviderShell({ children }: { children: ReactNode }) {
     };
   }, [mobileOpen]);
 
-  if (!authorized) return <div className="flex min-h-screen items-center justify-center gap-2 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" />Checking access</div>;
+  if (!organizationId) return <div className="flex min-h-screen items-center justify-center gap-2 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" />Checking access</div>;
 
   const linkClass = (active: boolean) => cn(
     "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
@@ -66,7 +88,7 @@ export function TechProviderShell({ children }: { children: ReactNode }) {
   const quickstartActive = pathname === BASE || pathname === `${BASE}/quickstart`;
 
   return (
-    <WorkspaceContext.Provider value={{ connected, markConnected }}>
+    <WorkspaceContext.Provider key={organizationId} value={{ ...accountState, organizationId, connected, markConnected: accountState.refreshAccount }}>
       <div className="min-h-screen bg-background">
         {mobileOpen && <button aria-label="Close navigation" className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setMobileOpen(false)} />}
         <aside aria-label="Tech Provider navigation" className={cn("fixed left-0 top-0 z-50 h-dvh w-64 border-r border-border bg-sidebar shadow-lg transition-transform duration-300 lg:translate-x-0", mobileOpen ? "translate-x-0" : "-translate-x-full")}>
@@ -81,17 +103,18 @@ export function TechProviderShell({ children }: { children: ReactNode }) {
             <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
               <Link href={`${BASE}/quickstart`} aria-current={quickstartActive ? "page" : undefined} className={linkClass(quickstartActive)}><LayoutDashboard className="h-5 w-5" />Quickstart</Link>
               <Link href={`${BASE}/embedded-signup`} aria-current={pathname === `${BASE}/embedded-signup` ? "page" : undefined} className={linkClass(pathname === `${BASE}/embedded-signup`)}><PlugZap className="h-5 w-5" />Embedded Signup</Link>
-              <Link href={`${BASE}/inbox`} className={linkClass(pathname === `${BASE}/inbox`)}><Inbox className="h-5 w-5" />Inbox</Link>
+              <Link href={`${BASE}/inbox`} className={linkClass(pathname === `${BASE}/inbox` || pathname.startsWith(`${BASE}/inbox/`))}><Inbox className="h-5 w-5" />Inbox</Link>
               <Link href={`${BASE}/dashboard`} className={linkClass(pathname === `${BASE}/dashboard`)}><BarChart3 className="h-5 w-5" />Analytics</Link>
               {navigationGroups.map((group) => {
-                const active = group.items.some((item) => pathname === `${BASE}/${item.path}`);
+                const activeItem = group.items.find((item) => pathname === `${BASE}/${item.path}`)
+                  ?? group.items.find((item) => pathname.startsWith(`${BASE}/${item.path}/`));
                 const open = Boolean(expanded[group.label]);
                 return <div key={group.label}>
-                  <button type="button" aria-expanded={open} aria-controls={`tech-nav-${group.label.replaceAll(" ", "-")}`} onClick={() => setExpanded((previous) => ({ ...previous, [group.label]: !open }))} className={cn(linkClass(active), "w-full")}>
+                  <button type="button" aria-expanded={open} aria-controls={`tech-nav-${group.label.replaceAll(" ", "-")}`} onClick={() => setExpanded((previous) => ({ ...previous, [group.label]: !open }))} className={cn(linkClass(Boolean(activeItem)), "w-full")}>
                     <group.icon className="h-5 w-5" /><span className="flex-1 text-left">{group.label}</span><ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
                   </button>
                   {open && <div id={`tech-nav-${group.label.replaceAll(" ", "-")}`} className="ml-4 mt-1 space-y-1 border-l border-border pl-3">
-                    {group.items.map((item) => <Link key={item.path} href={`${BASE}/${item.path}`} aria-current={pathname === `${BASE}/${item.path}` ? "page" : undefined} className={linkClass(pathname === `${BASE}/${item.path}`)}><item.icon className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 break-words">{item.name}</span></Link>)}
+                    {group.items.map((item) => <Link key={item.path} href={`${BASE}/${item.path}`} aria-current={pathname === `${BASE}/${item.path}` ? "page" : undefined} className={linkClass(item === activeItem)}><item.icon className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 break-words">{item.name}</span></Link>)}
                   </div>}
                 </div>;
               })}

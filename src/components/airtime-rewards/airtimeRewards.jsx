@@ -1,18 +1,14 @@
 import React, { useState, useCallback } from "react";
-import { DataGrid, GridRowsProp, GridColDef, GridToolbar } from "@mui/x-data-grid";
-import Image from "next/image";
-import Button from "@mui/material/Button";
-import IosShareIcon from "@mui/icons-material/IosShare";
+import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import PeakButton from "../button/button";
 import AddIcon from "@mui/icons-material/Add";
 import PeakSearch from "../search/search";
 import { useOrganizationQuery } from "@/lib/airtime/useOrganizationQuery";
-import RequestUnitsModal from "../modal/requestUnits";
+import { useAirtimeAccess } from "@/lib/airtime/useAirtimeAccess";
+import { refreshOrganization, getActiveOrganizationId } from "@/lib/airtime/organization";
 import SendAirtimeRewardModal from "../modal/sendAirtimeReward"
 import SendAirtimeBatchRewardsModal from "../modal/sendBatchAirtimeRewards"
-import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import { format,parseISO } from "date-fns";
-import { getToken } from "../../utils/auth";
 import { GetAirtimeRewards } from "../../app/api/actions/airtimeReward/airtimeReward"
 import DownloadAllButton from "../button/DownloadAllButton";
 import IconButton from "@mui/material/IconButton";
@@ -20,6 +16,7 @@ import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 
 const AirtimeRewardsTable = () => {
+    const access = useAirtimeAccess();
 
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isModalOpen1, setIsModalOpen1] = useState(false);
@@ -44,14 +41,16 @@ const AirtimeRewardsTable = () => {
     { value: "ilike__created_by", label: "Created By" },
     { value: "eq__status", label: "Status" },
     { value: "ilike__mobile_no", label: "Phone" },
-    { value: "eq__bundle_amount", label: "Bundle Amt" },
+    { value: "eq__airtime_amount", label: "Airtime Amount (KES)" },
   ];
 
   const handleSearch = (filter, value) => {
+    setPaginationModel((previous) => ({ ...previous, page: 0 }));
     setSearchParams({ [filter]: value });
   };
 
   const handleClearSearch = () => {
+    setPaginationModel((previous) => ({ ...previous, page: 0 }));
     setSearchParams({});
   };
 
@@ -136,21 +135,24 @@ const AirtimeRewardsTable = () => {
   const load = useCallback(async (id) => {
     const response = await GetAirtimeRewards(id, paginationModel.page + 1, paginationModel.pageSize, searchParams);
     if (response.errors) throw new Error(response.errors._error);
+    if (!Array.isArray(response.data?.data)) throw new Error("Unable to load airtime history.");
     return response.data;
   }, [paginationModel.page, paginationModel.pageSize, searchParams]);
-  const query = useOrganizationQuery(load, { events: "airtime-updated" });
+  const query = useOrganizationQuery(load, { enabled: access.canRead, events: "airtime-updated", pollInterval: 30000 });
   const org_id = query.orgId;
   const rewards = (query.data?.data || []).map((item) => ({ ...item, mobile_no: item.contact?.mobile_no || item.msisdn || "" }));
 
   const fetchAllRewards = async () => {
+    if (!access.canRead || !org_id) return [];
     try {
       const res = await GetAirtimeRewards(org_id, 1, query.data?.count || 20, searchParams);
+      if (getActiveOrganizationId() !== org_id) return [];
       if (!res.errors) {
         return res.data.data.map((item) => ({
           "Request ID": item.id,
           "Date Created": item.created_at,
           "Airtime Amount": item.airtime_amount,
-          "Phone Number": item.contact?.mobile_no || "",
+          "Phone Number": item.contact?.mobile_no || item.msisdn || "",
           Status: item.status,
           "Status Description": item.status_desc,
           "Created By": item.created_by,
@@ -164,35 +166,31 @@ const AirtimeRewardsTable = () => {
 
   return (
     <>
-      {isModalOpen && <SendAirtimeRewardModal closeModal={closeModal} />}
-      {isModalOpen1 && <SendAirtimeBatchRewardsModal closeModal={closeModal} />}
+      {isModalOpen && access.canSend && <SendAirtimeRewardModal closeModal={closeModal} />}
+      {isModalOpen1 && access.canSend && <SendAirtimeBatchRewardsModal closeModal={closeModal} />}
       <div className="flex flex-col md:flex-row items-center justify-between">
         <p className="mt-4 font-medium text-lg">All Airtime Rewards</p>
         <div className="md:ml-auto flex flex-col md:flex-row space-y-4 md:space-y-0 md:space-x-4">
-          <PeakSearch filterOptions={filterOptions} selectedFilter="" onSearch={handleSearch} onClearSearch={handleClearSearch}/>
-          <PeakButton
+          {access.canRead && <><PeakSearch filterOptions={filterOptions} selectedFilter="" onSearch={handleSearch} onClearSearch={handleClearSearch}/>
+          <button type="button" className="rounded border px-3 text-sm" disabled={query.loading} onClick={() => refreshOrganization(org_id)}>Refresh history and balance</button></>}
+          {access.canSend && <><PeakButton
             buttonText="Send Airtime Reward"
             icon={AddIcon}
             className="bg-orange-400 text-gray-100 text-sm rounded-[2px] px-2 shadow-sm outline-none"
             onClick={openModal}
           />
           <PeakButton
-            buttonText="Send Batch Rewards"
+            buttonText="Send CSV Rewards"
             icon={AddIcon}
             className="bg-[#090A29] text-gray-100 text-sm rounded-[2px] px-2 shadow-sm outline-none"
             onClick={openModal1}
-          />
-          {/* <PeakButton
-            buttonText="Export"
-            icon={IosShareIcon}
-            className="rounded-[2px] border-2 text-sm px-2 py-1 shadow-sm outline-none"
-            onClick={openModal}
-          /> */}
+          /></>}
         </div>
       </div>
 
+      {!access.orgId ? <p role="alert">Select an organization first.</p> : access.loading ? <p role="status">Checking airtime permissions…</p> : access.error ? <p role="alert" className="text-red-600">{access.error} <button type="button" className="underline" onClick={access.refresh}>Refresh permissions</button></p> : !access.canRead && <p role="alert">You need airtime_rewards:read permission to view dispatch history.</p>}
       {query.error && <p role="alert" className="text-red-500">{query.error}</p>}
-      <div className="mt-4">
+      {access.canRead && <div className="mt-4">
         <div style={{ width: "100%" }}>
           <DataGrid
             rows={rewards}
@@ -202,6 +200,8 @@ const AirtimeRewardsTable = () => {
             onPaginationModelChange={setPaginationModel}
             rowCount={query.data?.count || 0}
             paginationMode="server"
+            autoHeight
+            pageSizeOptions={[10, 20, 50]}
             sx={{
               "& .MuiDataGrid-columnHeader": {
                 backgroundColor: "#F1F2F3",
@@ -220,7 +220,7 @@ const AirtimeRewardsTable = () => {
             }}
           />
         </div>
-      </div>
+      </div>}
     </>
   );
 };
