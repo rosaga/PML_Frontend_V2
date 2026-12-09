@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Fragment } from "react";
 import { fetchMessageList } from "@/lib/whatsapp/message-list-api";
 import { useParams, useRouter } from "next/navigation";
 import { useConfig } from "@/lib/whatsapp/config-context";
@@ -12,7 +12,7 @@ import { Input } from "@/components/whatsapp/ui/input";
 import { Button } from "@/components/whatsapp/ui/button";
 import { Badge } from "@/components/whatsapp/ui/badge";
 import { Textarea } from "@/components/whatsapp/ui/textarea";
-import { ArrowLeft, Send, Phone, CheckCheck, Check, CircleAlert, Search, Tag as TagIcon, User, Paperclip, ImageIcon, FileText, X, Loader2 } from "lucide-react";
+import { ArrowLeft, ArrowDown, Send, Phone, CheckCheck, Check, CircleAlert, Search, Tag as TagIcon, User, Paperclip, ImageIcon, FileText, X, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/whatsapp/use-toast";
 import {
   AlertDialog,
@@ -60,6 +60,11 @@ function signalPmlUnauthorized() {
 
 type ReadFilter = "all" | "unread" | "read";
 
+// How close (in px) to the bottom counts as "reading the latest messages"
+const STICK_TO_BOTTOM_THRESHOLD = 150;
+// How often the open conversation checks for new messages
+const CHAT_POLL_MS = 5000;
+
 // Safe decode — Next.js already decodes route params, and a stray "%" would
 // otherwise throw a URIError during render.
 function safeDecode(value: string | undefined): string {
@@ -77,8 +82,8 @@ export default function InboxChatPage() {
   const { toast } = useToast();
   const { organizationId, organizationExternalId, pmlOrganizationId, isLoading: contextLoading } = useConfig();
   const { refreshUnreadCount } = useMessageNotification();
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const messagesContentRef = useRef<HTMLDivElement>(null);
 
   const mobileNo = safeDecode(params.mobileNo as string | undefined);
   const { tags, getTagsForContact, addContactToTag, removeContactFromTag } = useTags();
@@ -103,8 +108,22 @@ export default function InboxChatPage() {
   // ── Unread tracking for the open conversation ─────────────────────────────
   const [unreadCount, setUnreadCount] = useState(0);
   const [firstUnreadId, setFirstUnreadId] = useState<string | null>(null);
-  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const hasScrolledToUnreadRef = useRef(false);
+
+  // ── Scroll behaviour ──────────────────────────────────────────────────────
+  // stickToBottom: the user is at (or near) the latest message, so new
+  //   messages and late-loading images keep the view pinned to the bottom.
+  // forceScroll: jump to the bottom on the next render no matter where the
+  //   user is (opening a chat, or after they send a message).
+  const stickToBottomRef = useRef(true);
+  const forceScrollRef = useRef(true);
+  const lastMessageIdRef = useRef<string | null>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+
+  // ── Fetch bookkeeping ─────────────────────────────────────────────────────
+  const activeMobileRef = useRef(mobileNo);
+  const fetchInFlightRef = useRef(false);
+  const messagesSignatureRef = useRef("");
+  const markedReadRef = useRef<Set<string>>(new Set());
 
   const patchCacheAsRead = useCallback((targetMobile: string) => {
     if (!organizationId) return;
@@ -127,11 +146,28 @@ export default function InboxChatPage() {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
 
+  const scrollToBottom = useCallback(() => {
+    const el = messagesContainerRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distanceFromBottom < STICK_TO_BOTTOM_THRESHOLD;
+    if (stickToBottomRef.current) setShowJumpToLatest(false);
+  };
+
   useEffect(() => {
+    activeMobileRef.current = mobileNo;
     setUnreadCount(0);
     setFirstUnreadId(null);
-    hasScrolledToUnreadRef.current = false;
-    messageRefs.current = {};
+    setShowJumpToLatest(false);
+    stickToBottomRef.current = true;
+    forceScrollRef.current = true;
+    lastMessageIdRef.current = null;
+    messagesSignatureRef.current = "";
     // Hydrate name from cache immediately — avoids blank header on contacts already looked up
     if (organizationId) {
       try {
@@ -157,34 +193,40 @@ export default function InboxChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mobileNo, contextLoading, organizationId, pmlOrganizationId]);
 
-  // Scroll to first unread on open (WhatsApp-style), then smooth-scroll on new
-  // messages — but only if the user is already near the bottom.
+  // Open on the latest message, and keep new messages in view while the user
+  // is at the bottom. If they've scrolled up to read older messages, leave
+  // them there and show a "New messages" button instead of yanking the view.
   useLayoutEffect(() => {
     if (loading || messages.length === 0) return;
 
-    if (!hasScrolledToUnreadRef.current) {
-      hasScrolledToUnreadRef.current = true;
-      if (firstUnreadId && messageRefs.current[firstUnreadId]) {
-        messageRefs.current[firstUnreadId]?.scrollIntoView({
-          behavior: "instant" as ScrollBehavior,
-          block: "start",
-        });
-        return;
-      }
-      messagesEndRef.current?.scrollIntoView({ behavior: "instant" as ScrollBehavior });
-      return;
-    }
+    const lastId = messages[messages.length - 1]?.id ?? null;
+    const hasNewMessage = lastId !== lastMessageIdRef.current;
+    lastMessageIdRef.current = lastId;
 
-    const el = messagesContainerRef.current;
-    if (el) {
-      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (distanceFromBottom < 150) {
-        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-      }
-    } else {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (forceScrollRef.current || stickToBottomRef.current) {
+      forceScrollRef.current = false;
+      stickToBottomRef.current = true;
+      scrollToBottom();
+      setShowJumpToLatest(false);
+    } else if (hasNewMessage) {
+      setShowJumpToLatest(true);
     }
-  }, [messages, loading, firstUnreadId]);
+  }, [messages, loading, scrollToBottom]);
+
+  // Images and order cards load after the first render and push content down.
+  // While the user is at the bottom, follow that growth so they stay on the
+  // latest message.
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    if (loading || !hasMessages) return;
+    const content = messagesContentRef.current;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) scrollToBottom();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [loading, hasMessages, scrollToBottom]);
 
   // Derive the filtered list — avoids the stale/race condition that existed
   // when it was duplicated in state and clobbered by the poll.
@@ -342,20 +384,31 @@ export default function InboxChatPage() {
     return () => clearInterval(interval);
   }, [contextLoading, organizationId, loadSidebarFromCache]);
 
-  const fetchMessages = async () => {
-    setMessageError("");
-    try {
-      if (!organizationId) {
-        setLoading(false);
-        return;
-      }
+  // `silent` refreshes (polling, after sending) update the thread in place.
+  // Only the first load of a conversation shows "Loading messages...", because
+  // swapping the thread for a loading screen throws away the scroll position.
+  const fetchMessages = async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (!organizationId) {
+      setLoading(false);
+      return;
+    }
 
+    const requestedMobile = mobileNo;
+    fetchInFlightRef.current = true;
+    if (!silent) {
+      setMessageError("");
       setLoading(true);
+    }
+
+    try {
       const response = await fetchMessageList(
-        `/api/whatsapp/whatsapp-internal/messages/list?eq__mobile_no=${encodeURIComponent(mobileNo)}&page=1&size=200&orderby=created_at DESC`,
+        `/api/whatsapp/whatsapp-internal/messages/list?eq__mobile_no=${encodeURIComponent(requestedMobile)}&page=1&size=200&orderby=created_at DESC`,
         { headers: { "x-organization-id": organizationId } }
       );
       const data = await response.json();
+
+      // The user opened a different chat while this was loading — drop the result
+      if (activeMobileRef.current !== requestedMobile) return;
 
       if (data?.data && Array.isArray(data.data)) {
         const sorted = (data.data as Message[]).sort((a, b) => {
@@ -363,74 +416,117 @@ export default function InboxChatPage() {
           const bt = new Date(b.created_at || b.updated_at || "").getTime();
           return at - bt;
         });
-        setMessages(sorted);
+
+        // Only re-render when something actually changed (new message or status tick)
+        const signature = sorted.map((m) => `${m.id}:${m.status}`).join("|");
+        if (signature !== messagesSignatureRef.current) {
+          messagesSignatureRef.current = signature;
+          setMessages(sorted);
+        }
         setLoading(false); // Show messages immediately — don't wait for contact name
 
-        // Figure out which inbound messages are still unread — drives header count and scroll
         const unreadMsgs = sorted.filter((m) => m.direction === "INBOUND" && !m.read_at);
-        setUnreadCount(unreadMsgs.length);
-        setFirstUnreadId(unreadMsgs.length > 0 ? unreadMsgs[0].id : null);
 
-        // Fetch contact name in background — skip if already in name cache
-        const authToken = localStorage.getItem("token") ?? "";
-        if (authToken && pmlOrganizationId) {
-          const nameCache = loadNames(organizationId);
-          if (mobileNo in nameCache) {
-            // Already looked up previously — use cached result, no API call needed
-            setContactNameLoaded(true);
-          } else {
-            fetch(
-              `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}&mobileNo=${encodeURIComponent(mobileNo)}`,
-              { headers: { "x-auth-token": authToken } },
-            ).then(async (r) => {
-              if (r.status === 401) { signalPmlUnauthorized(); return; }
-              let firstName = "", lastName = "", maybe = false;
-              if (r.ok) {
-                const c = await r.json();
-                const realFirst = c?.first_name || "";
-                const realLast  = c?.last_name  || "";
-                if (realFirst || realLast) {
-                  firstName = realFirst; lastName = realLast;
-                } else {
-                  firstName = c?.metadata?.FIRSTNAME || "";
-                  lastName  = c?.metadata?.LASTNAME  || "";
-                  maybe = !!(firstName || lastName);
+        if (!silent) {
+          // Unread count + divider are fixed at the moment the chat was opened
+          setUnreadCount(unreadMsgs.length);
+          setFirstUnreadId(unreadMsgs.length > 0 ? unreadMsgs[0].id : null);
+
+          // Fetch contact name in background — skip if already in name cache
+          const authToken = localStorage.getItem("token") ?? "";
+          if (authToken && pmlOrganizationId) {
+            const nameCache = loadNames(organizationId);
+            if (requestedMobile in nameCache) {
+              // Already looked up previously — use cached result, no API call needed
+              setContactNameLoaded(true);
+            } else {
+              fetch(
+                `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}&mobileNo=${encodeURIComponent(requestedMobile)}`,
+                { headers: { "x-auth-token": authToken } },
+              ).then(async (r) => {
+                if (r.status === 401) { signalPmlUnauthorized(); return; }
+                let firstName = "", lastName = "", maybe = false;
+                if (r.ok) {
+                  const c = await r.json();
+                  const realFirst = c?.first_name || "";
+                  const realLast  = c?.last_name  || "";
+                  if (realFirst || realLast) {
+                    firstName = realFirst; lastName = realLast;
+                  } else {
+                    firstName = c?.metadata?.FIRSTNAME || "";
+                    lastName  = c?.metadata?.LASTNAME  || "";
+                    maybe = !!(firstName || lastName);
+                  }
                 }
-              }
-              const raw = [firstName, lastName].filter(Boolean).join(" ");
-              if (raw) setContactName(raw);
-              // Always persist — marks contact as "already checked" for future navigations
-              const stored = loadNames(organizationId);
-              persistNames(organizationId, { ...stored, [mobileNo]: { firstName, lastName, maybe } });
-            }).catch(() => { /* ignore */ }).finally(() => setContactNameLoaded(true));
+                const raw = [firstName, lastName].filter(Boolean).join(" ");
+                if (raw && activeMobileRef.current === requestedMobile) setContactName(raw);
+                // Always persist — marks contact as "already checked" for future navigations
+                const stored = loadNames(organizationId);
+                persistNames(organizationId, { ...stored, [requestedMobile]: { firstName, lastName, maybe } });
+              }).catch(() => { /* ignore */ }).finally(() => {
+                if (activeMobileRef.current === requestedMobile) setContactNameLoaded(true);
+              });
+            }
+          } else {
+            setContactNameLoaded(true);
           }
-        } else {
-          setContactNameLoaded(true);
         }
 
-        // Mark unread inbound messages as read
-        if (unreadMsgs.length > 0) {
+        // Mark unread inbound messages as read (including ones that arrive
+        // while the chat is open). Each ID is only sent once.
+        const toMark = unreadMsgs.filter((m) => !markedReadRef.current.has(m.id));
+        if (toMark.length > 0) {
+          toMark.forEach((m) => markedReadRef.current.add(m.id));
           fetch("/api/whatsapp/whatsapp-internal/messages/read", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message_ids: unreadMsgs.map((m) => m.id) }),
+            body: JSON.stringify({ message_ids: toMark.map((m) => m.id) }),
           })
             .then(() => {
-              patchCacheAsRead(mobileNo);
+              patchCacheAsRead(requestedMobile);
               refreshUnreadCount(organizationId);
             })
-            .catch(() => { /* ignore */ });
+            .catch(() => {
+              // Let the next refresh try again
+              toMark.forEach((m) => markedReadRef.current.delete(m.id));
+            });
         }
       }
     } catch (error) {
+      if (activeMobileRef.current !== requestedMobile) return;
       const description = error instanceof Error ? error.message : "Failed to load messages.";
+      if (silent) {
+        // Don't wipe the thread or spam toasts because one background refresh failed
+        console.warn("[inbox] background refresh failed:", description);
+        return;
+      }
       setMessageError(description);
       setMessages([]);
+      messagesSignatureRef.current = "";
       toast({ title: "Error", description, variant: "destructive" });
     } finally {
-      setLoading(false);
+      fetchInFlightRef.current = false;
+      if (!silent && activeMobileRef.current === requestedMobile) setLoading(false);
     }
   };
+
+  // Always call the latest fetchMessages from the interval below
+  const fetchMessagesRef = useRef(fetchMessages);
+  useEffect(() => {
+    fetchMessagesRef.current = fetchMessages;
+  });
+
+  // ── Live polling for the open conversation, so incoming messages appear at
+  // the bottom of the thread without a reload ──────────────────────────────
+  useEffect(() => {
+    if (contextLoading || !organizationId) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      if (fetchInFlightRef.current) return;
+      void fetchMessagesRef.current({ silent: true });
+    }, CHAT_POLL_MS);
+    return () => clearInterval(interval);
+  }, [contextLoading, organizationId, mobileNo]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: "image" | "document") => {
     const file = e.target.files?.[0];
@@ -497,7 +593,9 @@ export default function InboxChatPage() {
       const result = await sendMessage(effectiveOrganizationId, payload);
 
       if (result.success || result.data?.record_id) {
-        void fetchMessages();
+        // Show the user their own message at the bottom, even if they had scrolled up
+        forceScrollRef.current = true;
+        void fetchMessages({ silent: true });
         void loadSidebarFromCache().catch((error) => {
           setMessageError(error instanceof Error ? error.message : "Failed to load conversations.");
         });
@@ -732,7 +830,7 @@ export default function InboxChatPage() {
         </div>
 
         {/* Chat Area */}
-        <div className="flex-1 flex flex-col">
+        <div className="flex-1 flex flex-col min-h-0">
           {/* Chat Header — clickable to open contact details */}
           <div className="bg-white border-b border-gray-200 p-4 flex items-center gap-4">
             <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -786,124 +884,151 @@ export default function InboxChatPage() {
           </div>
 
           {/* Messages Area */}
-          <div ref={messagesContainerRef} className="flex-1 overflow-y-auto bg-gray-50 p-4">
-            {loading ? (
-              <div className="text-center py-12 text-gray-500">Loading messages...</div>
-            ) : messages.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">No messages yet. Start the conversation!</div>
-            ) : (
-              <div className="max-w-4xl mx-auto space-y-4">
-                {Object.entries(messageGroups).map(([date, msgs]) => (
-                  <div key={date}>
-                    <div className="flex items-center justify-center my-4">
-                      <Badge variant="secondary" className="text-xs">{date}</Badge>
-                    </div>
+          <div className="relative flex-1 min-h-0">
+            <div
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
+              className="absolute inset-0 overflow-y-auto bg-gray-50 p-4"
+            >
+              {loading ? (
+                <div className="text-center py-12 text-gray-500">Loading messages...</div>
+              ) : messages.length === 0 ? (
+                <div className="text-center py-12 text-gray-500">No messages yet. Start the conversation!</div>
+              ) : (
+                <div ref={messagesContentRef} className="max-w-4xl mx-auto space-y-4">
+                  {Object.entries(messageGroups).map(([date, msgs]) => (
+                    <div key={date}>
+                      <div className="flex items-center justify-center my-4">
+                        <Badge variant="secondary" className="text-xs">{date}</Badge>
+                      </div>
 
-                    {msgs.map((message) => {
-                      const isOutgoing = message.direction === "OUTBOUND";
-                      const isFailed = isOutgoing && message.status?.toUpperCase() === "FAILED";
-                      const msgType = message.type?.toUpperCase() ?? "";
-                      const catalogueOrder = getCatalogueOrder(message.metadata);
+                      {msgs.map((message) => {
+                        const isOutgoing = message.direction === "OUTBOUND";
+                        const isFailed = isOutgoing && message.status?.toUpperCase() === "FAILED";
+                        const msgType = message.type?.toUpperCase() ?? "";
+                        const catalogueOrder = getCatalogueOrder(message.metadata);
 
-                      // PeakData stores outbound attachment URLs in metadata. Older replies embed them in content.
-                      const media = isOutgoing && msgType === "MEDIARESPONSE" ? message.metadata : null;
-                      const mediaUrl = typeof media?.media_url === "string" && /^https?:\/\//i.test(media.media_url)
-                        ? media.media_url
-                        : null;
-                      const imageUrl = (() => {
-                        if (media?.media_type) return media.media_type === "image" ? mediaUrl : null;
-                        if (!message.content) return null;
-                        if (msgType === "MEDIARESPONSE" || msgType === "IMAGERESPONSE") return message.content;
-                        if (msgType === "IMAGE" || message.content.match(/^Image:\s*https?:\/\//i)) {
-                          const m = message.content.match(/https?:\/\/\S+/);
-                          return m ? m[0] : null;
-                        }
-                        return null;
-                      })();
+                        // PeakData stores outbound attachment URLs in metadata. Older replies embed them in content.
+                        const media = isOutgoing && msgType === "MEDIARESPONSE" ? message.metadata : null;
+                        const mediaUrl = typeof media?.media_url === "string" && /^https?:\/\//i.test(media.media_url)
+                          ? media.media_url
+                          : null;
+                        const imageUrl = (() => {
+                          if (media?.media_type) return media.media_type === "image" ? mediaUrl : null;
+                          if (!message.content) return null;
+                          if (msgType === "MEDIARESPONSE" || msgType === "IMAGERESPONSE") return message.content;
+                          if (msgType === "IMAGE" || message.content.match(/^Image:\s*https?:\/\//i)) {
+                            const m = message.content.match(/https?:\/\/\S+/);
+                            return m ? m[0] : null;
+                          }
+                          return null;
+                        })();
 
-                      const documentUrl = (() => {
-                        if (media?.media_type) return media.media_type === "document" ? mediaUrl : null;
-                        if (!message.content || imageUrl) return null;
-                        if (msgType === "DOCUMENT" || message.content.match(/^Document:\s*https?:\/\//i)) {
-                          const m = message.content.match(/https?:\/\/\S+/);
-                          return m ? m[0] : null;
-                        }
-                        return null;
-                      })();
+                        const documentUrl = (() => {
+                          if (media?.media_type) return media.media_type === "document" ? mediaUrl : null;
+                          if (!message.content || imageUrl) return null;
+                          if (msgType === "DOCUMENT" || message.content.match(/^Document:\s*https?:\/\//i)) {
+                            const m = message.content.match(/https?:\/\/\S+/);
+                            return m ? m[0] : null;
+                          }
+                          return null;
+                        })();
 
-                      return (
-                        <div
-                          key={message.id}
-                          ref={(el) => { messageRefs.current[message.id] = el; }}
-                          className={`flex ${isOutgoing ? "justify-end" : "justify-start"} mb-2`}
-                        >
-                          <div
-                            className={`max-w-[70%] rounded-lg overflow-hidden ${
-                              isFailed
-                                ? "bg-red-50 text-gray-900 border border-red-300"
-                                : isOutgoing ? "bg-[#D9FDD3] text-gray-900" : "bg-white text-gray-900 shadow-sm"
-                            }`}
-                          >
-                            {message.template_name && (
-                              <p className="text-xs text-gray-500 mb-1 px-4 pt-2">
-                                Template: {message.template_name}
-                              </p>
+                        return (
+                          <Fragment key={message.id}>
+                            {message.id === firstUnreadId && unreadCount > 0 && (
+                              <div className="flex items-center gap-3 my-3">
+                                <div className="h-px flex-1 bg-emerald-200" />
+                                <span className="rounded-full bg-emerald-50 px-3 py-0.5 text-xs font-medium text-emerald-700">
+                                  {unreadCount} unread message{unreadCount !== 1 ? "s" : ""}
+                                </span>
+                                <div className="h-px flex-1 bg-emerald-200" />
+                              </div>
                             )}
-
-                            {catalogueOrder ? (
-                              <CatalogueOrderCard order={catalogueOrder} />
-                            ) : imageUrl ? (
-                              <img
-                                src={imageUrl}
-                                alt="Image"
-                                className="max-w-full block rounded-lg"
-                                style={{ maxHeight: 300 }}
-                              />
-                            ) : documentUrl ? (
-                              <a
-                                href={documentUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-3 px-4 py-3 hover:opacity-80 transition-opacity"
+                            <div className={`flex ${isOutgoing ? "justify-end" : "justify-start"} mb-2`}>
+                              <div
+                                className={`max-w-[70%] rounded-lg overflow-hidden ${
+                                  isFailed
+                                    ? "bg-red-50 text-gray-900 border border-red-300"
+                                    : isOutgoing ? "bg-[#D9FDD3] text-gray-900" : "bg-white text-gray-900 shadow-sm"
+                                }`}
                               >
-                                <FileText className="h-8 w-8 shrink-0 text-red-500" />
-                                <div className="min-w-0">
-                                  <p className="text-sm font-medium truncate">
-                                    {typeof media?.filename === "string" ? media.filename : "Document"}
+                                {message.template_name && (
+                                  <p className="text-xs text-gray-500 mb-1 px-4 pt-2">
+                                    Template: {message.template_name}
                                   </p>
-                                  <p className="text-xs text-gray-500">Tap to open</p>
+                                )}
+
+                                {catalogueOrder ? (
+                                  <CatalogueOrderCard order={catalogueOrder} />
+                                ) : imageUrl ? (
+                                  <img
+                                    src={imageUrl}
+                                    alt="Image"
+                                    className="max-w-full block rounded-lg"
+                                    style={{ maxHeight: 300 }}
+                                  />
+                                ) : documentUrl ? (
+                                  <a
+                                    href={documentUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center gap-3 px-4 py-3 hover:opacity-80 transition-opacity"
+                                  >
+                                    <FileText className="h-8 w-8 shrink-0 text-red-500" />
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-medium truncate">
+                                        {typeof media?.filename === "string" ? media.filename : "Document"}
+                                      </p>
+                                      <p className="text-xs text-gray-500">Tap to open</p>
+                                    </div>
+                                  </a>
+                                ) : (
+                                  <p className="text-sm whitespace-pre-wrap px-4 py-2">
+                                    {message.content || `[${message.type}]`}
+                                  </p>
+                                )}
+
+                                {(imageUrl || documentUrl) && typeof media?.caption === "string" && media.caption && (
+                                  <p className="text-sm whitespace-pre-wrap px-4 py-2">{media.caption}</p>
+                                )}
+
+                                {isFailed && message.error_description && (
+                                  <p className="text-xs text-red-700 break-words px-4 py-1">
+                                    {message.error_description}
+                                  </p>
+                                )}
+
+                                <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 px-4 pb-2 mt-1">
+                                  <span className="text-xs text-gray-500">
+                                    {formatTime(message.created_at || message.updated_at)}
+                                  </span>
+                                  {isOutgoing && getStatusIcon(message.status)}
                                 </div>
-                              </a>
-                            ) : (
-                              <p className="text-sm whitespace-pre-wrap px-4 py-2">
-                                {message.content || `[${message.type}]`}
-                              </p>
-                            )}
-
-                            {(imageUrl || documentUrl) && typeof media?.caption === "string" && media.caption && (
-                              <p className="text-sm whitespace-pre-wrap px-4 py-2">{media.caption}</p>
-                            )}
-
-                            {isFailed && message.error_description && (
-                              <p className="text-xs text-red-700 break-words px-4 py-1">
-                                {message.error_description}
-                              </p>
-                            )}
-
-                            <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 px-4 pb-2 mt-1">
-                              <span className="text-xs text-gray-500">
-                                {formatTime(message.created_at || message.updated_at)}
-                              </span>
-                              {isOutgoing && getStatusIcon(message.status)}
+                              </div>
                             </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
-                <div ref={messagesEndRef} />
-              </div>
+                          </Fragment>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Shown only when a message arrives while the user is reading older messages */}
+            {showJumpToLatest && (
+              <button
+                onClick={() => {
+                  stickToBottomRef.current = true;
+                  setShowJumpToLatest(false);
+                  scrollToBottom();
+                }}
+                className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-[#001F3D] px-3 py-1.5 text-xs font-medium text-white shadow-lg hover:bg-[#003366]"
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+                New messages
+              </button>
             )}
           </div>
 
@@ -1046,3 +1171,4 @@ export default function InboxChatPage() {
     </DashboardLayout>
   );
 }
+
