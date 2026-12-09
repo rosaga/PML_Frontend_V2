@@ -49,6 +49,7 @@ function ContactDetailContent() {
   const [editFirst, setEditFirst] = useState("");
   const [editLast, setEditLast] = useState("");
   const [savingName, setSavingName] = useState(false);
+  const [nameError, setNameError] = useState("");
   const [contactId, setContactId] = useState<number | null>(null);
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -135,7 +136,7 @@ function ContactDetailContent() {
     } finally {
       setLoadingMessages(false);
     }
-  }, [organizationId, pmlOrganizationId, mobileNo]);
+  }, [organizationId, pmlOrganizationId, mobileNo, signalPmlUnauthorized]);
 
   useEffect(() => {
     if (!contextLoading && organizationId && pmlOrganizationId) fetchMessages();
@@ -144,58 +145,78 @@ function ContactDetailContent() {
   const startEditing = () => {
     setEditFirst(firstName);
     setEditLast(lastName);
+    setNameError("");
     setEditingName(true);
   };
 
   const saveName = async () => {
-    if (!pmlOrganizationId) return;
-    setSavingName(true);
+    if (!pmlOrganizationId || savingName) return;
     const trimFirst = editFirst.trim();
-    const trimLast  = editLast.trim();
+    const trimLast = editLast.trim();
 
+    setNameError("");
+    setSavingName(true);
     setFirstName(trimFirst);
     setLastName(trimLast);
     setEditingName(false);
 
-    const token = localStorage.getItem("token") ?? "";
+    const cacheName = () => {
+      const stored = loadNames(organizationId);
+      persistNames(organizationId, {
+        ...stored,
+        [mobileNo]: { firstName: trimFirst, lastName: trimLast, maybe: false },
+      });
+    };
 
-    if (contactId) {
-      // Contact already exists on PML → PATCH to update names
-      try {
-        const res = await fetch(`/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", "x-auth-token": token },
-          body: JSON.stringify({ contact_id: contactId, first_name: trimFirst, last_name: trimLast }),
-        });
-        if (res.status === 401) { signalPmlUnauthorized(); return; }
-        if (!res.ok) throw new Error(`PATCH returned ${res.status}`);
-        const stored = loadNames(organizationId);
-        persistNames(organizationId, { ...stored, [mobileNo]: { firstName: trimFirst, lastName: trimLast, maybe: false } });
-      } catch {
-        const stored = loadNames(organizationId);
-        persistNames(organizationId, { ...stored, [mobileNo]: { firstName: trimFirst, lastName: trimLast, maybe: false } });
-      }
-    } else {
-      // Contact not found on PML → POST to create it
-      try {
-        const res = await fetch(`/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-auth-token": token },
-          body: JSON.stringify({ mobile_no: mobileNo, first_name: trimFirst, last_name: trimLast }),
-        });
-        if (res.status === 401) { signalPmlUnauthorized(); return; }
-        if (!res.ok) throw new Error(`POST returned ${res.status}`);
-        const created = await res.json();
-        if (created?.id) setContactId(created.id);
-        const stored = loadNames(organizationId);
-        persistNames(organizationId, { ...stored, [mobileNo]: { firstName: trimFirst, lastName: trimLast, maybe: false } });
-      } catch {
-        // PML unavailable — keep name in localStorage as fallback
-        const stored = loadNames(organizationId);
-        persistNames(organizationId, { ...stored, [mobileNo]: { firstName: trimFirst, lastName: trimLast, maybe: false } });
-      }
+    const token = localStorage.getItem("token") ?? "";
+    if (!token) {
+      // Same as the page-load fetch: no token means don't call the service at all
+      cacheName();
+      setNameError("Couldn't reach the contacts service. Name saved on this device only.");
+      setSavingName(false);
+      return;
     }
-    setSavingName(false);
+
+    try {
+      const url = `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}`;
+      const headers = { "Content-Type": "application/json", "x-auth-token": token };
+      const res = await fetch(
+        url,
+        contactId
+          ? {
+              // Contact already exists on PML → PATCH to update names
+              method: "PATCH",
+              headers,
+              body: JSON.stringify({ contact_id: contactId, first_name: trimFirst, last_name: trimLast }),
+            }
+          : {
+              // Contact not found on PML → POST to create it
+              method: "POST",
+              headers,
+              body: JSON.stringify({ mobile_no: mobileNo, first_name: trimFirst, last_name: trimLast }),
+            },
+      );
+
+      if (res.status === 401 || res.status === 403) {
+        // A rejected name save is not a dead session, so don't log the user out
+        cacheName();
+        setNameError("You don't have permission to update this contact. Name saved on this device only.");
+        return;
+      }
+      if (!res.ok) throw new Error(`Save returned ${res.status}`);
+
+      if (!contactId) {
+        const created = await res.json().catch(() => null);
+        if (created?.id) setContactId(created.id);
+      }
+      cacheName();
+    } catch {
+      // PML unavailable — keep name in localStorage as fallback
+      cacheName();
+      setNameError("Couldn't reach the contacts service. Name saved on this device only.");
+    } finally {
+      setSavingName(false);
+    }
   };
 
   const inbound = messages.filter((m) => m.direction === "INBOUND").length;
@@ -354,6 +375,7 @@ function ContactDetailContent() {
                       <Phone className="h-3.5 w-3.5" />
                       <span className="font-mono">{mobileNo}</span>
                     </div>
+                    {nameError && <p className="mt-1.5 text-xs text-amber-700">{nameError}</p>}
                     {contactTags.length > 0 && (
                       <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                         {contactTags.map((t) => (
@@ -372,8 +394,8 @@ function ContactDetailContent() {
               </div>
 
               {!editingName && (
-                <Button variant="outline" size="sm" onClick={startEditing} className="gap-1.5 shrink-0">
-                  <Pencil className="h-3.5 w-3.5" />
+                <Button variant="outline" size="sm" onClick={startEditing} disabled={savingName} className="gap-1.5 shrink-0">
+                  {savingName ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Pencil className="h-3.5 w-3.5" />}
                   Edit name
                 </Button>
               )}
@@ -463,11 +485,7 @@ function ContactDetailContent() {
             {/* Chat bubble area */}
             <CardContent className="flex-1 p-0">
               <div className="bg-gray-50 rounded-b-xl mx-0 h-[320px] overflow-y-auto p-4 space-y-2">
-                {loadingMessages ? (
-                  <div className="flex items-center justify-center h-full text-sm text-muted-foreground gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-                  </div>
-                ) : chatPreview.length === 0 ? (
+                {chatPreview.length === 0 ? (
                   <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
                     No messages yet
                   </div>
