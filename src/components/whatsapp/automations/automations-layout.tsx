@@ -1,21 +1,26 @@
 "use client";
 
-import React, { useState } from "react";
-import { Header } from "@/components/whatsapp/dashboard/header";
+import React, { useState, type ComponentType } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/whatsapp/ui/tabs";
 import { FlowsListComponent } from "./flows-list-enhanced";
 import { FlowEditor } from "./flow-editor";
 import { KeywordManager } from "./keyword-manager";
+import type { FlowNode } from "./flow-types";
 
+type AutomationView = "flows" | "editor" | "keywords";
 
-type View = "flows" | "editor" | "channels" | "createChannel" | "keywords";
-type AutomationView = Exclude<View, "channels" | "createChannel">;
-// Active views: "flows" | "editor" | "keywords" (channels removed from UI)
-
-export function AutomationsLayout() {
+export function AutomationsLayout({
+  Header,
+  organizationExternalId,
+  metaFlowsOrganizationId = organizationExternalId,
+}: {
+  Header: ComponentType<{ title: string; description?: string }>;
+  organizationExternalId: string;
+  metaFlowsOrganizationId?: string;
+}) {
   const [view, setView] = useState<AutomationView>("flows");
   const [selectedFlowId, setSelectedFlowId] = useState<number | null>(null);
-  const [templateNodes, setTemplateNodes] = useState<any[]>([]);
+  const [templateNodes, setTemplateNodes] = useState<FlowNode[]>([]);
 
   const handleTabChange = (value: string) => {
     const nextView = value as AutomationView;
@@ -24,13 +29,7 @@ export function AutomationsLayout() {
     }
   };
 
-  const handleCreateFlow = () => {
-    setSelectedFlowId(null);
-    setTemplateNodes([]);
-    setView("editor");
-  };
-
-  const handleEditFlow = (flowId: number, nodes: any[] = []) => {
+  const handleEditFlow = (flowId: number, nodes: FlowNode[] = []) => {
     setSelectedFlowId(flowId);
     setTemplateNodes(nodes);
     setView("editor");
@@ -50,7 +49,13 @@ export function AutomationsLayout() {
 
       <div className="p-6 flex-1">
         {view === "editor" ? (
-          <FlowEditor flowId={selectedFlowId ?? undefined} onBack={handleBackToList} initialTemplateNodes={templateNodes} />
+          <FlowEditor
+            organizationExternalId={organizationExternalId}
+            metaFlowsOrganizationId={metaFlowsOrganizationId}
+            flowId={selectedFlowId ?? undefined}
+            onBack={handleBackToList}
+            initialTemplateNodes={templateNodes}
+          />
         ) : (
           <Tabs
             value={view}
@@ -64,13 +69,13 @@ export function AutomationsLayout() {
 
             <TabsContent value="flows" className="space-y-4">
               <FlowsListComponent
+                organizationExternalId={organizationExternalId}
                 onEditFlow={handleEditFlow}
-                onCreateFlow={handleCreateFlow}
               />
             </TabsContent>
 
             <TabsContent value="keywords" className="space-y-4">
-              <KeywordManager />
+              <KeywordManager organizationExternalId={organizationExternalId} />
             </TabsContent>
 
 

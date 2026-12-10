@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { getToken } from "@/utils/auth";
+import { getToken, startSessionProcess } from "@/utils/auth";
 import { appservicesAction } from "../../app/api/actions/appservices/appservicesAction";
 import { GetGroups } from "../../components/../app/api/actions/group/group";
 import { broadcastMessages } from "../../app/api/actions/messages/messagesAction";
@@ -17,6 +17,21 @@ import InsufficientBalanceModal from "./insufficientBalance";
 import RequestSmsUnitsModal from "./requestSmsUnits";
 import { isInsufficientBalanceError } from "@/utils/apiErrors";
 import { getSmsUnitCount } from "@/utils/smsUnits";
+
+const broadcastErrorMessage = (response) => {
+  const data = response?.response?.data ?? response?.data;
+  const error = data?.error || data?.errors || data?.message || data?.msg ||
+    response?.errors?._error || response?.message || (typeof data === "string" ? data : "");
+  const format = (value) => {
+    if (typeof value === "string") return value;
+    if (Array.isArray(value)) return value.map(format).filter(Boolean).join("; ");
+    if (value && typeof value === "object") return Object.entries(value)
+      .map(([field, detail]) => { const message = format(detail); return message ? `${field}: ${message}` : ""; })
+      .filter(Boolean).join("; ");
+    return "";
+  };
+  return format(error) || "Failed to send SMS. Please try again.";
+};
 
 const SendBulkModal = ({ closeModal }) => {
   let org_id = null;
@@ -64,6 +79,7 @@ const SendBulkModal = ({ closeModal }) => {
   const [charCount, setCharCount] = useState(0);
   const [repeatInterval, setRepeatInterval] = useState("");
   const [repeatCount, setRepeatCount] = useState(0);
+  const [monthlyRepeatCount, setMonthlyRepeatCount] = useState("0");
 
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(100);
@@ -99,11 +115,19 @@ const SendBulkModal = ({ closeModal }) => {
   if (!state.name.trim()) return setErrorMessage("Please enter the campaign name.");
   if (!state.description.trim()) return setErrorMessage("Please enter the campaign description.");
   if (!state.content.trim()) return setErrorMessage("Please enter the message content.");
+  if (schedule && !value?.isValid()) return setErrorMessage("Select a valid send date and time.");
+  if (schedule && repeatInterval === "monthly") {
+    if (!value.isAfter(dayjs())) return setErrorMessage("Select a future first send date and time.");
+    if (!monthlyRepeatCount.trim() || !Number.isSafeInteger(Number(monthlyRepeatCount)) || Number(monthlyRepeatCount) < 0) {
+      return setErrorMessage("Repeat count must be a whole number of 0 or more.");
+    }
+  }
 
   setIsButtonClicked(true);
   setErrorMessage("");
   setSuccessMessage("");
 
+  const finishSessionProcess = startSessionProcess();
   try {
     const originalContent = state.content;
     const formattedContent = originalContent.trimStart();
@@ -115,45 +139,38 @@ const SendBulkModal = ({ closeModal }) => {
       service_id: parseInt(selectedSenderId),
       requestid: randomUuid,
       content: formattedContent,
-      scheduled: schedule ? value : null,
+      scheduled: schedule ? value.format("YYYY-MM-DDTHH:mm:ssZ") : null,
       channel: selectedChannel,
       organization_id: org_id,
-      repeat_count: schedule ? repeatCount : 0,
+      repeat_count: schedule ? (repeatInterval === "monthly" ? Number(monthlyRepeatCount) : repeatCount) : 0,
       repeat_interval: schedule ? repeatInterval : "",
     };
 
     const res = await broadcastMessages({ selectedSenderId, newSms });
 
-    if (res.status === 200) {
+    if (res.status === 200 && !res.data?.error && !res.data?.errors) {
       setSuccessMessage("SMS campaign has been created successfully.");
 
       setState(initialState);
       setCharCount(0);
       setRepeatCount(0);
+      setMonthlyRepeatCount("0");
       setRepeatInterval("");
       setSchedule(false);
-    } else if (isInsufficientBalanceError(res)) {
+    } else if (res.status === 402 || isInsufficientBalanceError(res)) {
+      setErrorMessage(broadcastErrorMessage(res));
       setShowInsufficientBalanceModal(true);
     } else {
-      const backendError =
-        res?.data?.error ||
-        res?.data?.message ||
-        res?.errors?._error ||
-        "SEND SMS FAILED";
-
-      const displayError =
-        typeof backendError === "string" ? backendError : "SEND SMS FAILED";
-
-      setErrorMessage(displayError);
+      setErrorMessage(broadcastErrorMessage(res));
     }
   } catch (error) {
     console.error("Send bulk SMS error:", error);
-    if (isInsufficientBalanceError(error)) {
+    setErrorMessage(broadcastErrorMessage(error));
+    if (error?.response?.status === 402 || isInsufficientBalanceError(error)) {
       setShowInsufficientBalanceModal(true);
-    } else {
-      setErrorMessage("Failed to send SMS. Please try again.");
     }
   } finally {
+    finishSessionProcess();
     setIsButtonClicked(false);
   }
 };
@@ -214,7 +231,8 @@ const SendBulkModal = ({ closeModal }) => {
     return (
       <InsufficientBalanceModal
         service="SMS"
-        onClose={() => setShowInsufficientBalanceModal(false)}
+        description={errorMessage}
+        onClose={() => { setShowInsufficientBalanceModal(false); setErrorMessage(""); }}
         onRequestUnits={() => {
           setShowInsufficientBalanceModal(false);
           setShowRequestUnitsModal(true);
@@ -333,6 +351,7 @@ const SendBulkModal = ({ closeModal }) => {
                       name="bundle"
                       id="bundle"
                       className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white"
+                      value={selectedChannel}
                       onChange={(e) => setSelectedChannel(e.target.value)}
                       required
                     >
@@ -353,6 +372,7 @@ const SendBulkModal = ({ closeModal }) => {
                       name="group"
                       id="group"
                       className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white"
+                      value={selectedGroup}
                       onChange={(e) => setSelectedGroup(e.target.value)}
                       required
                     >
@@ -374,6 +394,7 @@ const SendBulkModal = ({ closeModal }) => {
                     name="bundle"
                     id="bundle"
                     className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white"
+                    value={selectedSenderId}
                     onChange={(e) => setSelectedSenderId(e.target.value)}
                     required
                   >
@@ -460,7 +481,7 @@ const SendBulkModal = ({ closeModal }) => {
 
                 {schedule && (
                   <div className="my-4">
-                    <MaterialUIPickers value={value} onChange={handleDateTimeChange} />
+                    <MaterialUIPickers value={value} onChange={handleDateTimeChange} label={repeatInterval === "monthly" ? "First send date & time" : undefined} />
                   </div>
                 )}
 
@@ -468,10 +489,11 @@ const SendBulkModal = ({ closeModal }) => {
                   <>
                     <div className="flex space-x-4 mt-4">
                       <div className="flex-1">
-                        <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                        <label htmlFor="sms-repeat-interval" className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
                           Repeat Interval
                         </label>
                         <select
+                          id="sms-repeat-interval"
                           value={repeatInterval}
                           onChange={(e) => setRepeatInterval(e.target.value)}
                           className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:text-white"
@@ -479,17 +501,23 @@ const SendBulkModal = ({ closeModal }) => {
                           <option value="">Select Interval</option>
                           <option value="daily">Daily</option>
                           <option value="weekly">Weekly</option>
+                          <option value="monthly">Monthly</option>
                         </select>
                       </div>
 
                       <div className="flex-1">
-                        <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                        <label htmlFor="sms-repeat-count" className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
                           Repeat Count
                         </label>
                         <input
+                          id="sms-repeat-count"
                           type="number"
-                          value={repeatCount}
+                          value={repeatInterval === "monthly" ? monthlyRepeatCount : repeatCount}
                           onChange={(e) => {
+                            if (repeatInterval === "monthly") {
+                              setMonthlyRepeatCount(e.target.value);
+                              return;
+                            }
                             const val = parseInt(e.target.value) || 0;
 
                             if (repeatInterval === "daily" && val > 30) {
@@ -505,6 +533,8 @@ const SendBulkModal = ({ closeModal }) => {
                           }}
                           className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:text-white"
                           min="0"
+                          step="1"
+                          required={repeatInterval === "monthly"}
                         />
                       </div>
                     </div>

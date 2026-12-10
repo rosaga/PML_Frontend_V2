@@ -1,9 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { useConfig } from "@/lib/whatsapp/config-context";
 import { useFlows } from "@/lib/whatsapp/use-flows";
-import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
+import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
 import { CreateFlowDialog } from "./create-flow-dialog";
 import { Button } from "@/components/whatsapp/ui/button";
 import { Input } from "@/components/whatsapp/ui/input";
@@ -26,32 +25,29 @@ import {
 } from "@/components/whatsapp/ui/alert-dialog";
 import { Edit, Trash2, Plus } from "lucide-react";
 import { Card } from "@/components/whatsapp/ui/card";
+import type { FlowNode } from "./flow-types";
 
 interface FlowsListProps {
-  onEditFlow: (flowId: number, templateNodes?: any[]) => void;
-  onCreateFlow: () => void;
+  organizationExternalId: string;
+  onEditFlow: (flowId: number, templateNodes?: FlowNode[]) => void;
 }
 
 export function FlowsListComponent({
+  organizationExternalId,
   onEditFlow,
-  onCreateFlow,
 }: FlowsListProps) {
-  const { organizationExternalId } = useConfig();
   const { flows, loading, error, setFlows } = useFlows(organizationExternalId);
   const [deleteFlowId, setDeleteFlowId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
 
-  const handleFlowCreated = (flowId: number, templateNodes: any[]) => {
+  const handleFlowCreated = (flowId: number, templateNodes: FlowNode[]) => {
     onEditFlow(flowId, templateNodes);
   };
 
   const handleDelete = async (flowId: number) => {
     try {
-      const response = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/deactivate`, {
-        method: "PUT",
-        headers: flowbotHeaders,
-      });
+      const response = await requestFlowbot(`/flows/${flowId}/deactivate`, { method: "PUT" });
       if (!response.ok) throw new Error("Failed to deactivate flow");
       setFlows(flows.filter((f) => f.id !== flowId));
       setDeleteFlowId(null);
@@ -109,7 +105,7 @@ export function FlowsListComponent({
       ) : filteredFlows.length === 0 ? (
         <Card className="p-8 text-center">
           <p className="text-muted-foreground mb-4">No flows found</p>
-          <Button onClick={onCreateFlow}>Create your first flow</Button>
+          <Button onClick={() => setCreateDialogOpen(true)}>Create your first flow</Button>
         </Card>
       ) : (
         <Table>
@@ -219,6 +215,7 @@ export function FlowsListComponent({
       </AlertDialog>
 
       <CreateFlowDialog
+        organizationExternalId={organizationExternalId}
         open={createDialogOpen}
         onOpenChange={setCreateDialogOpen}
         onFlowCreated={handleFlowCreated}

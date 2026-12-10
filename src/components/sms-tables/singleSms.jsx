@@ -19,6 +19,7 @@ import SendBulkModal from "../modal/sendBulkSms";
 import { format,parseISO } from "date-fns";
 import { messagesAction } from "../../app/api/actions/messages/messagesAction";
 import { getToken } from "@/utils/auth";
+import { isSmsSuccessful } from "@/lib/sms/reports";
 
 const SingleSmsTable = () => {
   let org_id = null;
@@ -119,12 +120,7 @@ const SingleSmsTable = () => {
       flex: 1, 
       minWidth: 150, 
       renderCell: (params) => {
-        let color = 'inherit'; // Default color
-        if (params.value === "SUCCESS") {
-          color = 'green';
-        } else if (params.value === "InvalidMsisdn") {
-          color = 'red';
-        }
+        const color = isSmsSuccessful(params.value) ? 'green' : 'red';
         return <span style={{ color }}>{params.value}</span>;
       }
     },

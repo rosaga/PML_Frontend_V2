@@ -10,15 +10,14 @@ import { messagesAction, messageCountsAction, messageBalanceAction } from "../..
 import { set } from "date-fns";
 import { useRouter } from "next/navigation";
 import { format, parseISO } from "date-fns";
+import { SMS_REPORT_START_YEAR, isSmsSuccessful, reportNumber } from "@/lib/sms/reports";
+import { useSmsOrganization } from "@/components/dashboard/sms/useSmsReport";
 
 const Dashboard = () => {
 
   const router = useRouter();
 
-  let org_id = null;
-  if (typeof window !== 'undefined') {
-    org_id = localStorage.getItem('selectedAccountId');
-  }
+  const org_id = useSmsOrganization();
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [totalMessages, setTotalMessages] = useState('');
@@ -26,6 +25,7 @@ const Dashboard = () => {
   const [totalPending, setTotalPending] = useState('');
   const [totalUnitsSpent, setTotalUnitsSpent] = useState('');
   const [totalBalance, setTotalBalance] = useState(0);
+  const [countsError, setCountsError] = useState("");
 
   const currentDate = new Date();
   const [selectedYear, setSelectedYear] = useState("");
@@ -62,12 +62,7 @@ const Dashboard = () => {
       flex: 1,
       minWidth: 150,
       renderCell: (params) => {
-        let color = 'inherit';
-        if (params.value === "SUCCESS") {
-          color = 'green';
-        } else if (params.value === "InvalidMsisdn") {
-          color = 'red';
-        }
+        const color = isSmsSuccessful(params.value) ? 'green' : 'red';
         return <span style={{ color }}>{params.value}</span>;
       }
     },
@@ -95,9 +90,9 @@ const Dashboard = () => {
 
   const generateYearOptions = () => {
     const options = [{ value: "", label: "All Years" }];
-    const startYear = 2024;
+    const startYear = SMS_REPORT_START_YEAR;
     const currentYear = new Date().getFullYear();
-    for (let year = startYear; year <= currentYear + 1; year++) {
+    for (let year = startYear; year <= currentYear; year++) {
       options.push({ value: year.toString(), label: year.toString() });
     }
     return options;
@@ -119,7 +114,11 @@ const Dashboard = () => {
 
   const generateDayOptions = () => {
     const options = [{ value: "", label: "All Days" }];
-    for (let day = 1; day <= 31; day++) {
+    if (!selectedYear || !selectedMonth) return options;
+    const lastDay = new Date(Number(selectedYear), Number(selectedMonth), 0).getDate();
+    const currentMonth = Number(selectedYear) === currentDate.getFullYear() && Number(selectedMonth) === currentDate.getMonth() + 1;
+    const maxDay = currentMonth ? currentDate.getDate() : lastDay;
+    for (let day = 1; day <= maxDay; day++) {
       const dayValue = day < 10 ? `0${day}` : `${day}`;
       options.push({ value: dayValue, label: dayValue });
     }
@@ -130,15 +129,15 @@ const Dashboard = () => {
   const monthOptions = generateMonthOptions();
   const dayOptions = generateDayOptions();
 
-  const getSmsBalance = () => {
+  const getSmsBalance = (isCurrent) => {
     if (org_id) {
       messageBalanceAction({ org_id })
         .then((res) => {
+          if (!isCurrent()) return;
           if (res.errors) {
             console.log("AN ERROR HAS OCCURED");
           } else {
             setTotalBalance(res.data.balance);
-            setLoading(false);
           }
         })
         .catch((err) => {
@@ -149,8 +148,11 @@ const Dashboard = () => {
     }
   };
 
-  const getMessageCounts = () => {
+  const getMessageCounts = (controller) => {
+    const isCurrent = () => !controller.signal.aborted && localStorage.getItem("selectedAccountId") === org_id;
+    setCountsError("");
     if (org_id) {
+      setLoading(true);
       setTotalMessages(0);
       setTotalSuccess(0);
       setTotalPending(0);
@@ -160,47 +162,44 @@ const Dashboard = () => {
         org_id,
         selectedYear: selectedYear || undefined,
         selectedMonth: selectedMonth || undefined,
-        selectedDay: selectedDay || undefined
+        selectedDay: selectedDay || undefined,
+        signal: controller.signal,
       };
 
       messageCountsAction(filterParams)
         .then((res) => {
-          if (res.errors) {
-            console.log("AN ERROR HAS OCCURED");
+          if (!isCurrent()) return;
+          if (res.errors || res.status >= 400) {
+            setCountsError(res.errors?._error || "Failed to load SMS summary for the selected period.");
             setTotalMessages(0);
             setTotalSuccess(0);
             setTotalPending(0);
             setTotalUnitsSpent(0);
           } else {
             const responseData = res.data || {};
-            const totalCount = responseData.TotalMessageCount || 0;
+            const totalCount = reportNumber(responseData.TotalMessageCount) ?? 0;
             setTotalMessages(totalCount);
-            setTotalUnitsSpent(responseData.TotalSMSUnits || 0);
+            setTotalUnitsSpent(reportNumber(responseData.TotalSMSUnits) ?? 0);
 
             let successCount = 0;
-            let pendingCount = 0;
 
             if (responseData.StatusCounts && Array.isArray(responseData.StatusCounts)) {
               responseData.StatusCounts.forEach((status) => {
-                if (status.StatusDescription === "Recieved Pending Confirmation" ||
-                  status.StatusDescription === "SUCCESS" ||
-                  status.StatusDescription === "DeliveredToTerminal" ||
-                  status.StatusDescription === "Accepted for processing"
-                ) {
-                  successCount += status.MessageCount || 0;
-                } else {
-                  pendingCount += status.MessageCount || 0;
+                if (isSmsSuccessful(status.StatusDescription)) {
+                  successCount += reportNumber(status.MessageCount) ?? 0;
                 }
               });
             }
 
             setTotalSuccess(successCount);
-            setTotalPending(pendingCount);
+            setTotalPending(totalCount - successCount);
           }
           setLoading(false);
         })
         .catch((err) => {
+          if (!isCurrent()) return;
           console.log("Catch block error:", err);
+          setCountsError("Failed to load SMS summary for the selected period.");
           setTotalMessages(0);
           setTotalSuccess(0);
           setTotalPending(0);
@@ -209,6 +208,7 @@ const Dashboard = () => {
         });
     } else {
       console.log("org_id is null or undefined. Skipping API call.");
+      setCountsError("Select an organization to view its SMS summary.");
       setTotalMessages(0);
       setTotalSuccess(0);
       setTotalPending(0);
@@ -217,20 +217,19 @@ const Dashboard = () => {
     }
   };
 
-  const getMessages = () => {
+  const getMessages = (isCurrent) => {
     if (org_id) {
       messagesAction({ org_id, page, limit })
         .then((res) => {
+          if (!isCurrent()) return;
           if (res.errors) {
             console.log("AN ERROR HAS OCCURED");
           } else {
             setMessages(res.data);
-            setLoading(false);
           }
         })
         .catch((err) => {
           console.log(err);
-          setLoading(false);
         });
     } else {
       console.log("org_id is null or undefined. Skipping API call.");
@@ -239,6 +238,10 @@ const Dashboard = () => {
 
   const handleYearChange = (year) => {
     setSelectedYear(year);
+    if (!year || (Number(year) === currentDate.getFullYear() && Number(selectedMonth) > currentDate.getMonth() + 1)) {
+      setSelectedMonth("");
+    }
+    setSelectedDay("");
     setTotalMessages(0);
     setTotalSuccess(0);
     setTotalPending(0);
@@ -248,6 +251,7 @@ const Dashboard = () => {
 
   const handleMonthChange = (month) => {
     setSelectedMonth(month);
+    setSelectedDay("");
     setTotalMessages(0);
     setTotalSuccess(0);
     setTotalPending(0);
@@ -265,11 +269,23 @@ const Dashboard = () => {
   };
 
   useEffect(() => {
+    let active = true;
+    const isCurrent = () => active && localStorage.getItem("selectedAccountId") === org_id;
+    setMessages([]);
+    setTotalBalance(0);
     if (org_id) {
-      getMessages();
-      getMessageCounts();
-      getSmsBalance();
+      getMessages(isCurrent);
+      getSmsBalance(isCurrent);
     }
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [org_id]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getMessageCounts(controller);
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [org_id, selectedMonth, selectedYear, selectedDay]);
 
   return (
@@ -304,11 +320,12 @@ const Dashboard = () => {
                 <select
                   id="monthFilter"
                   value={selectedMonth}
+                  disabled={!selectedYear}
                   onChange={(e) => handleMonthChange(e.target.value)}
                   className="w-full md:w-auto p-2 border rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   {monthOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
+                    <option key={opt.value} value={opt.value} disabled={Number(selectedYear) === currentDate.getFullYear() && Number(opt.value) > currentDate.getMonth() + 1}>
                       {opt.label}
                     </option>
                   ))}
@@ -321,6 +338,7 @@ const Dashboard = () => {
                 <select
                   id="dayFilter"
                   value={selectedDay}
+                  disabled={!selectedYear || !selectedMonth}
                   onChange={(e) => handleDayChange(e.target.value)}
                   className="w-full md:w-auto p-2 border rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
@@ -339,6 +357,8 @@ const Dashboard = () => {
                 <span className="ml-2">Loading...</span>
               </div>
             )}
+
+            {countsError && <div role="alert" className="text-red-600 mb-4">{countsError}</div>}
 
             {/* Summary Tiles – all equal height on every screen */}
             <div className="border-[1.5px] rounded-3xl min-w-0">
@@ -378,7 +398,7 @@ const Dashboard = () => {
                 </div>
                 <div className="border-[1.5px] shadow-sm rounded-lg p-6 flex flex-col h-full">
                   <div className="flex justify-between items-center mb-4">
-                    <div className="text-gray-500">Total Delivered</div>
+                    <div className="text-gray-500">Total Successful</div>
                     <div>
                       <span>
                         <Image
@@ -398,7 +418,7 @@ const Dashboard = () => {
                 </div>
                 <div className="border-[1.5px] shadow-sm rounded-lg p-6 flex flex-col h-full">
                   <div className="flex justify-between items-center mb-4">
-                    <div className="text-gray-500">Total Failed Delivery</div>
+                    <div className="text-gray-500">Total Failed</div>
                     <div>
                       <span>
                         <Image
@@ -438,7 +458,7 @@ const Dashboard = () => {
                 </div>
                 <div className="border-[1.5px] shadow-sm rounded-lg p-6 flex flex-col h-full">
                   <div className="flex justify-between items-center mb-4">
-                    <div className="text-gray-500">SMS Balance</div>
+                    <div className="text-gray-500">Current SMS Balance</div>
                     <div>
                       <span>
                         <Image
