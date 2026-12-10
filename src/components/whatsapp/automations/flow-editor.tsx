@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useConfig } from "@/lib/whatsapp/config-context";
 import { useFlows } from "@/lib/whatsapp/use-flows";
 import { useToast } from "@/hooks/whatsapp/use-toast";
 import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
@@ -16,6 +15,8 @@ import { isTerminalNodeType } from "./flow-types";
 import { removeRouteOption, validateFlowGraph } from "./flow-validation";
 
 interface FlowEditorProps {
+  organizationExternalId: string;
+  metaFlowsOrganizationId: string;
   flowId?: number;
   onBack: () => void;
   initialTemplateNodes?: FlowNode[];
@@ -59,11 +60,15 @@ function buildEdgesFromNodes(nodeList: FlowNode[]): Edge[] {
   return result;
 }
 
-export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEditorProps) {
-  const { organizationExternalId, organizationId } = useConfig();
+export function FlowEditor({
+  organizationExternalId,
+  metaFlowsOrganizationId,
+  flowId,
+  onBack,
+  initialTemplateNodes = [],
+}: FlowEditorProps) {
   const { flows } = useFlows(organizationExternalId);
   const { toast } = useToast();
-  const effectiveOrganizationId = organizationExternalId || organizationId;
   const [metaFlows, setMetaFlows] = useState<MetaFlow[]>([]);
 
   const [flow, setFlow] = useState({
@@ -114,9 +119,9 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
   }, [organizationExternalId, flowId]);
 
   useEffect(() => {
-    if (!effectiveOrganizationId) return;
+    if (!metaFlowsOrganizationId) return;
     const fetchMetaFlowsData = async () => {
-      const result = await getMetaFlows(effectiveOrganizationId);
+      const result = await getMetaFlows(metaFlowsOrganizationId);
       if (result.success && result.data) {
         setMetaFlows(result.data.data.filter((metaFlow) => {
           const status = metaFlow.status?.toUpperCase();
@@ -125,7 +130,7 @@ export function FlowEditor({ flowId, onBack, initialTemplateNodes = [] }: FlowEd
       }
     };
     fetchMetaFlowsData();
-  }, [effectiveOrganizationId]);
+  }, [metaFlowsOrganizationId]);
 
   const fetchFlow = async () => {
     if (!flowId) return;

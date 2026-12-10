@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useConfig } from "@/lib/whatsapp/config-context";
 import { useChannels } from "@/lib/whatsapp/use-channels";
 import { useFlows } from "@/lib/whatsapp/use-flows";
 import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
@@ -27,8 +26,7 @@ import {
 } from "@/components/whatsapp/ui/table";
 import { Plus, Trash2 } from "lucide-react";
 
-export function KeywordManager() {
-  const { organizationExternalId } = useConfig();
+export function KeywordManager({ organizationExternalId }: { organizationExternalId: string }) {
   const { channels } = useChannels(organizationExternalId);
   const { flows } = useFlows(organizationExternalId);
 

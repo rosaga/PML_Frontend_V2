@@ -88,6 +88,7 @@ export interface MetaFlowSubmission {
 }
 
 export interface MetaFlowSubmissionsFilters {
+  organization_id?: string;
   page?: number;
   limit?: number;
   flow_id?: string;
@@ -399,10 +400,9 @@ export async function getMetaFlowSubmissions(
   filters: MetaFlowSubmissionsFilters = {}
 ): Promise<ApiResponse<MetaFlowSubmissionsResponse>> {
   try {
-    const response = await fetch(
-      `${META_FLOW_RECORDS_URL}/${encodeURIComponent(metaFlowRecordId)}/responses`,
-      { cache: "no-store", method: "GET" }
-    );
+    const url = new URL(`${META_FLOW_RECORDS_URL}/${encodeURIComponent(metaFlowRecordId)}/responses`);
+    if (filters.organization_id) url.searchParams.set("eq__organization_id", filters.organization_id);
+    const response = await fetch(url, { cache: "no-store", method: "GET" });
     const result = await parseApiResponse<unknown>(response, "Failed to fetch Meta Flow responses");
     if (!result.success) return { success: false, error: result.error };
 

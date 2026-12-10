@@ -1,11 +1,9 @@
-import { Inter } from "next/font/google";
+import { inter } from "@/app/fonts/inter";
 import "../../../app/globals.css";
 import SidebarFlowBot from "@/components/sidebarflowbot/sidebarflowbot";
 import Navbar from "@/components/navbar/navbarFlowbot";
 import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import TermsUpdateBanner from "@/components/terms-update-banner/terms-update-banner";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata = {
   title: "Peak Mobile",

@@ -1,8 +1,6 @@
-import { Inter } from "next/font/google";
+import { inter } from "@/app/fonts/inter";
 // @ts-ignore: allow side-effect CSS import in this layout file
 import "./otp.css";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export default function LoginLayout({
   children,

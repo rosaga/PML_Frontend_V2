@@ -1,7 +1,5 @@
-import { Inter } from "next/font/google";
+import { inter } from "@/app/fonts/inter";
 import "../globals.css";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata = {
   title: "Terms and Conditions | Peak Mobile",
