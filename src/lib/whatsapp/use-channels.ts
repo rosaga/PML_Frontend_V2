@@ -29,7 +29,7 @@ export function useChannels(organizationId: string | null) {
         setError(null);
         const response = await fetch(
           `${FLOWBOT_BASE_URL}/channels?eq__organization_id=${organizationId}`,
-          { headers: flowbotHeaders }
+          { cache: "no-store", headers: flowbotHeaders }
         );
         if (!response.ok) throw new Error("Failed to fetch channels");
         const data = await response.json();

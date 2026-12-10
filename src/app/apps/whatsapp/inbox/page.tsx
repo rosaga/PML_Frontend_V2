@@ -28,16 +28,10 @@ import {
 } from "@/components/whatsapp/ui/alert-dialog";
 import { Search, MessageSquare, ChevronLeft, ChevronRight, Tag as TagIcon, User, RefreshCw } from "lucide-react";
 import { useTags } from "@/lib/whatsapp/tags-context";
-import { loadNames, persistNames } from "@/lib/whatsapp/name-cache";
+import { fetchWhatsAppContact, getContactDisplayName } from "@/lib/whatsapp/contact-api";
 import {
-  type Recipient,
-  readCache,
-  writeCache,
-  applyMessages,
-  sortedConversations,
-  hydrateNamesFromCache,
-  fetchInboxMessages,
-} from "@/lib/whatsapp/inbox-cache";
+  countUnreadMessages, fetchInboxConversations, markMessagesRead, updateConversationNames, type Recipient,
+} from "@/lib/whatsapp/inbox-conversations";
 
 type ReadFilter = "all" | "unread" | "read";
 
@@ -45,14 +39,14 @@ type ReadFilter = "all" | "unread" | "read";
 
 function InboxContent() {
   const router = useRouter();
-  const { organizationId, pmlOrganizationId, isLoading: contextLoading, signalPmlUnauthorized } = useConfig();
-  const { hasNewMessage, setHasNewMessage, refreshUnreadCount } = useMessageNotification();
+  const { organizationId, isLoading: contextLoading, signalPmlUnauthorized } = useConfig();
+  const { hasNewMessage, setHasNewMessage, setUnreadCount } = useMessageNotification();
   const { tags, getTagsForContact, addContactToTag, removeContactFromTag } = useTags();
 
   const [conversations, setConversations] = useState<Recipient[]>([]);
   const [messageError, setMessageError] = useState("");
-  const [loading, setLoading]       = useState(true);    // cold-start only
-  const [refreshing, setRefreshing] = useState(false);   // background incremental update
+  const [loading, setLoading]       = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage]         = useState(1);
@@ -61,139 +55,55 @@ function InboxContent() {
   const [tagFilter, setTagFilter]   = useState<string | null>(null);
   const [tagDialogMobile, setTagDialogMobile] = useState<string | null>(null);
 
-  const nameFetchedRef = useRef<Set<string>>(new Set());
-
-  const patchCacheAsRead = useCallback((targetMobile: string) => {
-    if (!organizationId) return;
-    const cache = readCache(organizationId);
-    if (!cache) return;
-    writeCache(organizationId, {
-      ...cache,
-      conversations: cache.conversations.map((r) =>
-        r.mobile_no === targetMobile
-          ? { ...r, has_unread: false, unread_message_ids: [] }
-          : r
-      ),
-    });
-  }, [organizationId]);
-  const newestAtRef    = useRef<string>("");
-
-  // ── Derived counts — exact, from the full conversation list ──────────────
-  const unreadCount = useMemo(
-    () => conversations.filter((r) => r.has_unread).length,
-    [conversations],
-  );
+  const listRequest = useRef<AbortController>();
+  const unreadCount = useMemo(() => conversations.filter((r) => r.has_unread).length, [conversations]);
   const readCount = conversations.length - unreadCount;
 
-  // ── Cold load: fetch everything, build cache ──────────────────────────────
-  const coldLoad = useCallback(async () => {
-    if (!organizationId) return;
+  const loadConversations = useCallback(async (background = false) => {
+    if (!organizationId || listRequest.current) return;
+    const controller = new AbortController();
+    listRequest.current = controller;
+    if (background) setRefreshing(true);
+    else setLoading(true);
     setMessageError("");
-    setLoading(true);
     try {
-      const msgs = await fetchInboxMessages(organizationId);
-      const map = new Map<string, Recipient>();
-      const newestAt = applyMessages(map, msgs, "");
-      newestAtRef.current = newestAt;
-      nameFetchedRef.current = new Set();
-
-      const sorted = sortedConversations(map);
-      writeCache(organizationId, { conversations: sorted, newestMessageAt: newestAt, cachedAt: Date.now() });
-      setConversations(hydrateNamesFromCache(sorted, organizationId));
-      refreshUnreadCount(organizationId);
+      const next = await fetchInboxConversations(organizationId, controller.signal);
+      if (controller.signal.aborted) return;
+      setConversations((current) => updateConversationNames(next, current));
+      setUnreadCount(countUnreadMessages(next));
     } catch (error) {
+      if (controller.signal.aborted) return;
       setMessageError(error instanceof Error ? error.message : "Failed to load messages.");
-      setConversations([]);
     } finally {
-      setLoading(false);
-    }
-  }, [organizationId, refreshUnreadCount]);
-
-  // ── Incremental update: fetch only messages newer than last seen ──────────
-  const incrementalUpdate = useCallback(async () => {
-    if (!organizationId || !newestAtRef.current) return;
-    setMessageError("");
-    setRefreshing(true);
-    try {
-      const msgs = await fetchInboxMessages(organizationId, { gt__created_at: newestAtRef.current });
-      if (msgs.length > 0) {
-        setConversations((prev) => {
-          const map = new Map<string, Recipient>();
-          for (const r of prev) map.set(r.mobile_no, { ...r });
-          const newestAt = applyMessages(map, msgs, newestAtRef.current);
-          newestAtRef.current = newestAt;
-
-          const sorted = sortedConversations(map);
-          writeCache(organizationId, { conversations: sorted, newestMessageAt: newestAt, cachedAt: Date.now() });
-          return hydrateNamesFromCache(sorted, organizationId);
-        });
+      if (listRequest.current === controller) {
+        listRequest.current = undefined;
+        setLoading(false);
+        setRefreshing(false);
       }
-      // Always resync the badge, even when there were no new messages this
-      // round — otherwise a fresh mount with an up-to-date cache never
-      // tells the sidebar/header what the current unread count actually is.
-      refreshUnreadCount(organizationId);
-    } catch (error) {
-      setMessageError(error instanceof Error ? error.message : "Failed to load messages.");
-      setConversations([]);
-    } finally {
-      setRefreshing(false);
     }
-  }, [organizationId, refreshUnreadCount]);
+  }, [organizationId, setUnreadCount]);
 
-  // ── Bootstrap: cache hit → show immediately + background refresh ──────────
   useEffect(() => {
     if (contextLoading || !organizationId) return;
+    void loadConversations();
+    const interval = setInterval(() => void loadConversations(true), 15000);
+    return () => {
+      clearInterval(interval);
+      listRequest.current?.abort();
+      listRequest.current = undefined;
+    };
+  }, [contextLoading, organizationId, loadConversations]);
 
-    const cache = readCache(organizationId);
-    if (cache && cache.conversations.length > 0) {
-      newestAtRef.current = cache.newestMessageAt;
-      nameFetchedRef.current = new Set();
-      setConversations(hydrateNamesFromCache(cache.conversations, organizationId));
-      setLoading(false);
-      incrementalUpdate();
-    } else {
-      coldLoad();
-    }
-  }, [contextLoading, organizationId, coldLoad, incrementalUpdate]);
-
-  // ── New message notification → incremental update ─────────────────────────
   useEffect(() => {
     if (hasNewMessage) {
-      incrementalUpdate();
+      void loadConversations(true);
       setHasNewMessage(false);
     }
-  }, [hasNewMessage, setHasNewMessage, incrementalUpdate]);
-
-  // ── Live polling: keep the list (and badge) fresh while this page is open ─
-  useEffect(() => {
-    if (contextLoading || !organizationId) return;
-    const interval = setInterval(() => {
-      incrementalUpdate();
-    }, 15000);
-    return () => clearInterval(interval);
-  }, [contextLoading, organizationId, incrementalUpdate]);
-
-  // ── Mark as read ──────────────────────────────────────────────────────────
-  const markAsRead = useCallback((mobileNo: string) => {
-    const conv = conversations.find((r) => r.mobile_no === mobileNo);
-    if (!conv?.has_unread || conv.unread_message_ids.length === 0) return;
-
-    // Write cache synchronously NOW — before router.push can navigate away
-    patchCacheAsRead(mobileNo);
-    refreshUnreadCount(organizationId);
-
-    // Also update local state so the badge/row clears immediately
-    setConversations((prev) =>
-      prev.map((r) =>
-        r.mobile_no === mobileNo
-          ? { ...r, has_unread: false, unread_message_ids: [] }
-          : r,
-      ),
-    );
-  }, [conversations, organizationId, refreshUnreadCount, patchCacheAsRead]);
+  }, [hasNewMessage, setHasNewMessage, loadConversations]);
 
   const handleRecipientClick = (mobileNo: string) => {
-    markAsRead(mobileNo);
+    const unread = conversations.find((conversation) => conversation.mobile_no === mobileNo)?.unread_message_ids;
+    if (unread?.length) void markMessagesRead(unread).catch(() => {});
     router.push(`/apps/whatsapp/inbox/${encodeURIComponent(mobileNo)}`);
   };
 
@@ -228,64 +138,23 @@ function InboxContent() {
   // ── Lazy name loading for visible rows only ───────────────────────────────
   const pagedKeys = paged.map((r) => r.mobile_no).join(",");
   useEffect(() => {
-    if (loading || !pmlOrganizationId) return;
-    const authToken = localStorage.getItem("token") ?? "";
-    if (!authToken) return;
+    if (loading || !organizationId || !pagedKeys) return;
+    const controller = new AbortController();
 
-    // Load name cache once — contacts already in the cache (even with empty name)
-    // are skipped to prevent repeated 9-24s API calls on every navigation.
-    const nameCache = loadNames(organizationId);
-
-    const toFetch = pagedKeys
-      .split(",")
-      .filter((no) => {
-        if (!no || nameFetchedRef.current.has(no)) return false;
-        const existing = conversations.find((r) => r.mobile_no === no);
-        if (existing?.name) { nameFetchedRef.current.add(no); return false; }
-        // Already in name cache (even if empty) — we already checked this contact
-        if (no in nameCache) { nameFetchedRef.current.add(no); return false; }
-        return true;
-      });
-    if (toFetch.length === 0) return;
-
-    toFetch.forEach((no) => nameFetchedRef.current.add(no));
-    toFetch.forEach(async (no) => {
-      try {
-        const r = await fetch(
-          `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}&mobileNo=${encodeURIComponent(no)}`,
-          { headers: { "x-auth-token": authToken } },
-        );
-        if (r.status === 401) { signalPmlUnauthorized(); return; }
-
-        let firstName = "", lastName = "", maybe = false;
-        if (r.ok) {
-          const c = await r.json();
-          const realFirst = c?.first_name || "";
-          const realLast  = c?.last_name  || "";
-          if (realFirst || realLast) {
-            firstName = realFirst; lastName = realLast;
-          } else {
-            // Fall back to metadata when contact name fields are empty.
-            firstName = c?.metadata?.FIRSTNAME || "";
-            lastName  = c?.metadata?.LASTNAME  || "";
-            maybe = !!(firstName || lastName);
-          }
+    for (const mobileNo of pagedKeys.split(",")) {
+      void fetchWhatsAppContact(organizationId, mobileNo, controller.signal).then(({ status, contact }) => {
+        if (controller.signal.aborted) return;
+        if (status === 401) {
+          signalPmlUnauthorized();
+          return;
         }
+        const name = getContactDisplayName(contact);
+        setConversations((current) => current.map((row) => row.mobile_no === mobileNo ? { ...row, name } : row));
+      }).catch(() => {});
+    }
 
-        const raw = [firstName, lastName].filter(Boolean).join(" ");
-        const name = raw;
-        if (name) {
-          setConversations((prev) =>
-            prev.map((rec) => rec.mobile_no === no ? { ...rec, name } : rec),
-          );
-          // Only persist when a name was actually found — persisting empty entries
-          // permanently blocks future retries for contacts not yet in PML
-          const stored = loadNames(organizationId);
-          persistNames(organizationId, { ...stored, [no]: { firstName, lastName, maybe } });
-        }
-      } catch { /* ignore */ }
-    });
-  }, [pagedKeys, loading, pmlOrganizationId, organizationId, conversations, signalPmlUnauthorized]);
+    return () => controller.abort();
+  }, [pagedKeys, loading, organizationId, signalPmlUnauthorized]);
 
   // ── Date formatting ───────────────────────────────────────────────────────
   const formatDate = (dateString: string) => {

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+export const fetchCache = "force-no-store";
+
 const BASE_URL = "https://partnersv1.pinbot.ai/v3";
 
 export async function GET(

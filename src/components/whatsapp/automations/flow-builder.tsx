@@ -73,15 +73,15 @@ export function FlowBuilder({ flowId, onBack, onSave }: FlowBuilderProps) {
   const fetchFlow = async (id: number) => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/whatsapp/flows/${id}`);
+      const response = await fetch(`/api/whatsapp/flows/${id}`, { cache: "no-store" });
       if (!response.ok) throw new Error("Failed to fetch flow");
 
       const data = await response.json();
       setFlow(data.data);
 
       // Fetch nodes and edges
-      const nodesRes = await fetch(`/api/whatsapp/flows/${id}/nodes`);
-      const edgesRes = await fetch(`/api/whatsapp/flows/${id}/edges`);
+      const nodesRes = await fetch(`/api/whatsapp/flows/${id}/nodes`, { cache: "no-store" });
+      const edgesRes = await fetch(`/api/whatsapp/flows/${id}/edges`, { cache: "no-store" });
 
       if (nodesRes.ok) setNodes(await nodesRes.json());
       if (edgesRes.ok) setEdges(await edgesRes.json());

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { fetchMessageList } from "@/lib/whatsapp/message-list-api";
 import { useRouter } from "next/navigation";
 import { useConfig } from "@/lib/whatsapp/config-context";
@@ -39,12 +39,11 @@ interface Contact {
   message_count: number;
 }
 
-import { loadNames, persistNames } from "@/lib/whatsapp/name-cache";
-import type { NamesMap } from "@/lib/whatsapp/name-cache";
+import { fetchWhatsAppContact } from "@/lib/whatsapp/contact-api";
 
 function ContactsContent() {
   const router = useRouter();
-  const { organizationId, pmlOrganizationId, isLoading: contextLoading, signalPmlUnauthorized } = useConfig();
+  const { organizationId, isLoading: contextLoading, signalPmlUnauthorized } = useConfig();
   const { tags, getTagsForContact } = useTags();
 
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -56,7 +55,6 @@ function ContactsContent() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [totalCount, setTotalCount] = useState(0);
-  const nameFetchedRef = useRef<Set<string>>(new Set());
 
   const fetchContacts = useCallback(async () => {
     if (!organizationId) return;
@@ -91,19 +89,6 @@ function ContactsContent() {
         }
       }
 
-      nameFetchedRef.current = new Set();
-
-      // Pre-populate from local name cache — shows names instantly without waiting for API
-      // Only use real confirmed names (maybe: false), never metadata fallback on this page
-      const nameCache = loadNames(organizationId);
-      for (const contact of Array.from(map.values())) {
-        const cached = nameCache[contact.mobile_no];
-        if (cached && !cached.maybe && (cached.firstName || cached.lastName)) {
-          contact.first_name = cached.firstName;
-          contact.last_name  = cached.lastName;
-        }
-      }
-
       setContacts(
         Array.from(map.values()).sort(
           (a, b) => new Date(b.last_active).getTime() - new Date(a.last_active).getTime(),
@@ -127,55 +112,27 @@ function ContactsContent() {
   // Lazy-load names only for the contacts visible on the current page
   const pagedKeys = contacts.slice(0, pageSize).map((c) => c.mobile_no).join(",");
   useEffect(() => {
-    if (!pmlOrganizationId) return;
-    const authToken = localStorage.getItem("token") ?? "";
-    if (!authToken) return;
+    if (loading || !organizationId || !pagedKeys) return;
+    const controller = new AbortController();
 
-    // Load name cache once — skip contacts already confirmed (real name or no-name)
-    const nameCache = loadNames(organizationId);
-
-    const toFetch = pagedKeys.split(",").filter((no) => {
-      if (!no || nameFetchedRef.current.has(no)) return false;
-      // Already has name in state
-      const existing = contacts.find((c) => c.mobile_no === no);
-      if (existing?.first_name || existing?.last_name) { nameFetchedRef.current.add(no); return false; }
-      // Already in name cache as a real (non-maybe) entry — confirmed real name or confirmed no-name
-      const cached = nameCache[no];
-      if (cached && !cached.maybe) { nameFetchedRef.current.add(no); return false; }
-      return true;
-    });
-    if (toFetch.length === 0) return;
-    toFetch.forEach((no) => nameFetchedRef.current.add(no));
-    toFetch.forEach(async (no) => {
-      try {
-        const r = await fetch(
-          `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}&mobileNo=${encodeURIComponent(no)}`,
-          { headers: { "x-auth-token": authToken } },
-        );
-        if (r.status === 401) { signalPmlUnauthorized(); return; }
-        if (!r.ok) return;
-        const c = await r.json();
-        if (!c) return;
-        // Contacts page: always first_name / last_name only — no metadata fallback
-        const firstName = c.first_name || "";
-        const lastName  = c.last_name  || "";
-        if (firstName || lastName) {
-          setContacts((prev) =>
-            prev.map((ct) =>
-              ct.mobile_no === no
-                ? { ...ct, first_name: firstName, last_name: lastName, contact_id: ct.contact_id ?? c.id ?? null }
-                : ct,
-            ),
-          );
-          // Persist real name to cache so inbox and other views benefit
-          const stored = loadNames(organizationId);
-          if (!stored[no] || stored[no].maybe) {
-            persistNames(organizationId, { ...stored, [no]: { firstName, lastName, maybe: false } });
-          }
+    for (const mobileNo of pagedKeys.split(",")) {
+      void fetchWhatsAppContact(organizationId, mobileNo, controller.signal).then(({ status, contact }) => {
+        if (controller.signal.aborted) return;
+        if (status === 401) {
+          signalPmlUnauthorized();
+          return;
         }
-      } catch { /* ignore */ }
-    });
-  }, [pagedKeys, pmlOrganizationId, organizationId, contacts, signalPmlUnauthorized]);
+        if (!contact) return;
+        setContacts((current) => current.map((row) => row.mobile_no === mobileNo ? {
+          ...row,
+          first_name: contact.first_name || "",
+          last_name: contact.last_name || "",
+          contact_id: row.contact_id ?? contact.id ?? null,
+        } : row));
+      }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [pagedKeys, loading, organizationId, signalPmlUnauthorized]);
 
   const goToContact = (mobileNo: string) =>
     router.push(`/contacts/${encodeURIComponent(mobileNo)}`);

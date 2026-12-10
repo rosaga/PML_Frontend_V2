@@ -5,11 +5,8 @@ import { getToken } from "../../utils/auth";
 import { saveAs } from "file-saver";
 import { CreateSenderID } from "../../app/api/actions/senderId/senderId";
 
-const NewSenderID = ({ closeModal }) => {
-  let org_id = null;
-  if (typeof window !== 'undefined') {
-    org_id = localStorage.getItem('selectedAccountId');
-  }
+const NewSenderID = ({ closeModal, organizationId }) => {
+  const org_id = organizationId ?? (typeof window === "undefined" ? null : localStorage.getItem("selectedAccountId"));
 
   const [senderName, setSenderName] = useState("");
   const [authLetterfile, setAuthLetterfile] = useState(null);

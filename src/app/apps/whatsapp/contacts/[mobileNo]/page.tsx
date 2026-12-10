@@ -21,7 +21,7 @@ import {
   Phone,
 } from "lucide-react";
 import { useTags } from "@/lib/whatsapp/tags-context";
-import { loadNames, persistNames } from "@/lib/whatsapp/name-cache";
+import { fetchWhatsAppContact } from "@/lib/whatsapp/contact-api";
 
 interface Message {
   id: string;
@@ -37,7 +37,7 @@ interface Message {
 function ContactDetailContent() {
   const params = useParams();
   const router = useRouter();
-  const { organizationId, pmlOrganizationId, isLoading: contextLoading, signalPmlUnauthorized } = useConfig();
+  const { organizationId, isLoading: contextLoading, signalPmlUnauthorized } = useConfig();
   const { tags, getTagsForContact, addContactToTag, removeContactFromTag } = useTags();
 
   const mobileNo = decodeURIComponent(params.mobileNo as string);
@@ -51,21 +51,23 @@ function ContactDetailContent() {
   const [savingName, setSavingName] = useState(false);
   const [nameError, setNameError] = useState("");
   const [contactId, setContactId] = useState<number | null>(null);
+  const [contactLoaded, setContactLoaded] = useState(false);
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
   const [messageError, setMessageError] = useState("");
 
-  const fetchMessages = useCallback(async () => {
+  const fetchMessages = useCallback(async (signal: AbortSignal) => {
     if (!organizationId) return;
     setMessageError("");
     setLoadingMessages(true);
     try {
       const res = await fetchMessageList(
         `/api/whatsapp/whatsapp-internal/messages/list?eq__mobile_no=${encodeURIComponent(mobileNo)}&page=1&size=500`,
-        { headers: { "x-organization-id": organizationId } },
+        { headers: { "x-organization-id": organizationId }, signal },
       );
       const data = await res.json();
+      if (signal.aborted) return;
       if (Array.isArray(data?.data)) {
         const msgs: any[] = data.data;
 
@@ -76,71 +78,51 @@ function ContactDetailContent() {
         );
         setMessages(sorted);
 
-        const withId = msgs.find((m) => m.contact_id);
-        if (withId) setContactId(withId.contact_id);
-
-        // Fetch name from V2 contacts API
-        const authToken = localStorage.getItem("token") ?? "";
-        try {
-          if (!authToken || !pmlOrganizationId) throw new Error("no credentials");
-          const contactRes = await fetch(
-            `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}&mobileNo=${encodeURIComponent(mobileNo)}`,
-            { headers: { "x-auth-token": authToken } },
-          );
-          if (contactRes.status === 401) { signalPmlUnauthorized(); return; }
-          const contact = await contactRes.json();
-
-          if (contactRes.ok && contact?.id) {
-            // Contact exists on PML — use its ID for future PATCH calls
-            setContactId(contact.id);
-            const serverFirst: string = contact.first_name ?? "";
-            const serverLast: string  = contact.last_name  ?? "";
-            if (serverFirst || serverLast) {
-              setFirstName(serverFirst);
-              setLastName(serverLast);
-              // Update name cache with confirmed real name (overwrite any maybe entry)
-              const stored = loadNames(organizationId);
-              persistNames(organizationId, { ...stored, [mobileNo]: { firstName: serverFirst, lastName: serverLast, maybe: false } });
-            } else {
-              // No real name on PML — only use name cache if it has a confirmed (non-maybe) entry
-              const stored = loadNames(organizationId);
-              const local = stored[mobileNo];
-              if (local && !local.maybe) {
-                setFirstName(local.firstName);
-                setLastName(local.lastName);
-              }
-            }
-          } else {
-            // Contact not on PML (404) — clear contactId so saveName will POST to create
-            setContactId(null);
-            const stored = loadNames(organizationId);
-            const local = stored[mobileNo];
-            if (local && !local.maybe) {
-              setFirstName(local.firstName);
-              setLastName(local.lastName);
-            }
-          }
-        } catch {
-          // fall back to name cache — only use confirmed (non-maybe) entries
-          const stored = loadNames(organizationId);
-          const local = stored[mobileNo];
-          if (local && !local.maybe) {
-            setFirstName(local.firstName);
-            setLastName(local.lastName);
-          }
-        }
       }
     } catch (error) {
+      if (signal.aborted) return;
       setMessageError(error instanceof Error ? error.message : "Failed to load contact messages.");
       setMessages([]);
     } finally {
-      setLoadingMessages(false);
+      if (!signal.aborted) setLoadingMessages(false);
     }
-  }, [organizationId, pmlOrganizationId, mobileNo, signalPmlUnauthorized]);
+  }, [organizationId, mobileNo]);
 
   useEffect(() => {
-    if (!contextLoading && organizationId && pmlOrganizationId) fetchMessages();
-  }, [contextLoading, organizationId, pmlOrganizationId, fetchMessages]);
+    if (contextLoading || !organizationId) return;
+    const controller = new AbortController();
+    void fetchMessages(controller.signal);
+    return () => controller.abort();
+  }, [contextLoading, organizationId, fetchMessages]);
+
+  useEffect(() => {
+    if (contextLoading || !organizationId) return;
+    const controller = new AbortController();
+    setContactId(null);
+    setContactLoaded(false);
+    setFirstName("");
+    setLastName("");
+    setEditingName(false);
+    setNameError("");
+    setSavingName(false);
+    void fetchWhatsAppContact(organizationId, mobileNo, controller.signal).then(({ status, contact }) => {
+      if (controller.signal.aborted) return;
+      if (status === 401) signalPmlUnauthorized();
+      if (contact?.id) {
+        setContactId(contact.id);
+        setContactLoaded(true);
+        setFirstName(contact.first_name || "");
+        setLastName(contact.last_name || "");
+      } else if (status === 404) {
+        setContactLoaded(true);
+      } else {
+        setNameError("Couldn't load the contact name.");
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setNameError("Couldn't load the contact name.");
+    });
+    return () => controller.abort();
+  }, [contextLoading, mobileNo, organizationId, signalPmlUnauthorized]);
 
   const startEditing = () => {
     setEditFirst(firstName);
@@ -150,70 +132,44 @@ function ContactDetailContent() {
   };
 
   const saveName = async () => {
-    if (!pmlOrganizationId || savingName) return;
+    if (!organizationId || !contactLoaded || savingName) return;
     const trimFirst = editFirst.trim();
     const trimLast = editLast.trim();
-
-    setNameError("");
-    setSavingName(true);
-    setFirstName(trimFirst);
-    setLastName(trimLast);
-    setEditingName(false);
-
-    const cacheName = () => {
-      const stored = loadNames(organizationId);
-      persistNames(organizationId, {
-        ...stored,
-        [mobileNo]: { firstName: trimFirst, lastName: trimLast, maybe: false },
-      });
-    };
-
-    const token = localStorage.getItem("token") ?? "";
+    const token = localStorage.getItem("token");
     if (!token) {
-      // Same as the page-load fetch: no token means don't call the service at all
-      cacheName();
-      setNameError("Couldn't reach the contacts service. Name saved on this device only.");
-      setSavingName(false);
+      signalPmlUnauthorized();
       return;
     }
 
+    setNameError("");
+    setSavingName(true);
     try {
-      const url = `/api/whatsapp/contacts?organizationId=${encodeURIComponent(pmlOrganizationId)}`;
-      const headers = { "Content-Type": "application/json", "x-auth-token": token };
-      const res = await fetch(
-        url,
-        contactId
-          ? {
-              // Contact already exists on PML → PATCH to update names
-              method: "PATCH",
-              headers,
-              body: JSON.stringify({ contact_id: contactId, first_name: trimFirst, last_name: trimLast }),
-            }
-          : {
-              // Contact not found on PML → POST to create it
-              method: "POST",
-              headers,
-              body: JSON.stringify({ mobile_no: mobileNo, first_name: trimFirst, last_name: trimLast }),
-            },
-      );
+      const response = await fetch(`/api/whatsapp/contacts?organizationId=${encodeURIComponent(organizationId)}`, {
+        method: contactId ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json", "x-auth-token": token },
+        body: JSON.stringify({
+          ...(contactId ? { contact_id: contactId } : { mobile_no: mobileNo }),
+          first_name: trimFirst,
+          last_name: trimLast,
+        }),
+      });
 
-      if (res.status === 401 || res.status === 403) {
-        // A rejected name save is not a dead session, so don't log the user out
-        cacheName();
-        setNameError("You don't have permission to update this contact. Name saved on this device only.");
+      if (response.status === 401 || response.status === 403) {
+        setNameError("You don't have permission to update this contact.");
         return;
       }
-      if (!res.ok) throw new Error(`Save returned ${res.status}`);
+      if (!response.ok) throw new Error(`Save returned ${response.status}`);
 
       if (!contactId) {
-        const created = await res.json().catch(() => null);
-        if (created?.id) setContactId(created.id);
+        const created = await response.json().catch(() => null);
+        const id = created?.id ?? created?.data?.id;
+        if (id) setContactId(id);
       }
-      cacheName();
+      setFirstName(trimFirst);
+      setLastName(trimLast);
+      setEditingName(false);
     } catch {
-      // PML unavailable — keep name in localStorage as fallback
-      cacheName();
-      setNameError("Couldn't reach the contacts service. Name saved on this device only.");
+      setNameError("Couldn't save the contact name. Please try again.");
     } finally {
       setSavingName(false);
     }
@@ -394,7 +350,7 @@ function ContactDetailContent() {
               </div>
 
               {!editingName && (
-                <Button variant="outline" size="sm" onClick={startEditing} disabled={savingName} className="gap-1.5 shrink-0">
+                <Button variant="outline" size="sm" onClick={startEditing} disabled={savingName || !contactLoaded} className="gap-1.5 shrink-0">
                   {savingName ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Pencil className="h-3.5 w-3.5" />}
                   Edit name
                 </Button>

@@ -96,6 +96,7 @@ export function CampaignForm({ onSuccess }: { onSuccess?: () => void }) {
       url.searchParams.append("orderby", "created_at DESC");
       url.searchParams.append("size", "50");
       const response = await fetch(url.toString(), {
+        cache: "no-store",
         headers: {
           "x-auth-token": localStorage.getItem("token") || "",
         },

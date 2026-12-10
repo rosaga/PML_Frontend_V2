@@ -1,3 +1,5 @@
+import { WHATSAPP_ORGANIZATION_KEY } from "../lib/whatsapp/organization-storage";
+
 export const getToken = () => {
   if (typeof window === 'undefined') return null;
 
@@ -59,6 +61,7 @@ export const clearToken = () => {
     localStorage.removeItem('orgName');
     localStorage.removeItem('selectedAccountId');
     localStorage.removeItem('selectedAccountName');
+    localStorage.removeItem(WHATSAPP_ORGANIZATION_KEY);
     localStorage.removeItem('sideTourActive');
   }
 };

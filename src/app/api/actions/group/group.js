@@ -41,7 +41,7 @@ export async function groupCreate(formValues) {
     }
   }
 
-  export async function GetGroups(org_id, page, pageSize, searchParams) {
+  export async function GetGroups(org_id, page, pageSize, searchParams, requestOptions) {
 
     let groupUrl = `${apiUrl.GET_CONTACTS}/${org_id}/group?eq__is_deleted=false&orderby=created_at DESC`;
 
@@ -59,7 +59,7 @@ export async function groupCreate(formValues) {
     try {
       const config = await authHeaders();
   
-      const res = await axios.get(groupUrl, config);
+      const res = await axios.get(groupUrl, { ...config, ...requestOptions });
   
       if (res.data && res.status === 200) {
         console.log("THE RESPONSE IS !!!!!!!", res);

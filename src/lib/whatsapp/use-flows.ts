@@ -29,7 +29,7 @@ export function useFlows(organizationId: string | null) {
         setError(null);
         const response = await fetch(
           `${FLOWBOT_BASE_URL}/flows?eq__organization_id=${organizationId}&eq__is_active=true&page=1&size=100&orderby=updated_at%20desc`,
-          { headers: flowbotHeaders }
+          { cache: "no-store", headers: flowbotHeaders }
         );
         if (!response.ok) throw new Error("Failed to fetch flows");
         const data = await response.json();

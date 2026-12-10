@@ -37,7 +37,7 @@ export default function RecipientChatPage() {
   const params = useParams();
   const router = useRouter();
   const { toast } = useToast();
-  const { organizationId, isLoading: contextLoading } = useConfig();
+  const { config, isConfigured, organizationId, isLoading: contextLoading } = useConfig();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   
   const mobileNo = decodeURIComponent(params.mobileNo as string);
@@ -50,23 +50,6 @@ export default function RecipientChatPage() {
   const [messageError, setMessageError] = useState("");
   const [sending, setSending] = useState(false);
   const [messageText, setMessageText] = useState("");
-  const [config, setConfig] = useState({ apiKey: "", wabaId: "", phoneNumberId: "" });
-
-  useEffect(() => {
-    // Load config from localStorage
-    const stored = localStorage.getItem("whatsapp-api-config");
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed.apiKey && parsed.phoneNumberId) {
-          setConfig(parsed);
-        }
-      } catch (error) {
-        console.error("Failed to parse config:", error);
-      }
-    }
-  }, []);
-
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
@@ -175,7 +158,7 @@ export default function RecipientChatPage() {
   }, [contextLoading, organizationId, fetchMessages, fetchRecipients]);
 
   const handleSendMessage = async () => {
-    if (!messageText.trim()) return;
+    if (!isConfigured || !messageText.trim()) return;
 
     try {
       setSending(true);
@@ -424,7 +407,7 @@ export default function RecipientChatPage() {
               />
               <Button
                 onClick={handleSendMessage}
-                disabled={sending || !messageText.trim()}
+                disabled={sending || !isConfigured || !messageText.trim()}
                 className="bg-[#001F3D] hover:bg-[#003366] h-[44px] px-6"
               >
                 <Send className="h-4 w-4" />

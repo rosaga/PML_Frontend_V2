@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+export const fetchCache = "force-no-store";
+
 const FLOWBOT_API = "https://flowbot-1048592730476.europe-west4.run.app/api/v2";
 
 export async function GET(request: NextRequest) {

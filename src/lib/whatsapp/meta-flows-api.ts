@@ -317,7 +317,7 @@ export async function getMetaFlows(
     if (type) url.searchParams.set("eq__type", type);
     const response = await fetch(
       url.toString(),
-      { method: "GET" }
+      { cache: "no-store", method: "GET" }
     );
     const result = await parseApiResponse<unknown>(response, "Failed to fetch Meta Flows");
     if (!result.success) return { success: false, error: result.error };
@@ -401,7 +401,7 @@ export async function getMetaFlowSubmissions(
   try {
     const response = await fetch(
       `${META_FLOW_RECORDS_URL}/${encodeURIComponent(metaFlowRecordId)}/responses`,
-      { method: "GET" }
+      { cache: "no-store", method: "GET" }
     );
     const result = await parseApiResponse<unknown>(response, "Failed to fetch Meta Flow responses");
     if (!result.success) return { success: false, error: result.error };

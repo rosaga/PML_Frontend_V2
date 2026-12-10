@@ -152,6 +152,7 @@ function GroupsContent() {
       url.searchParams.append("size", pageSize.toString());
 
       const response = await fetch(url.toString(), {
+        cache: "no-store",
         method: "GET",
         headers: {
           "Content-Type": "application/json",

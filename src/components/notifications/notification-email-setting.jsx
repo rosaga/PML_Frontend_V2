@@ -36,8 +36,9 @@ function recipientEmail(organization) {
   return customEmail(organization) || (typeof organization?.created_by === "string" ? organization.created_by.trim() : "");
 }
 
-export default function NotificationEmailSetting() {
-  const orgId = useActiveOrganization();
+export default function NotificationEmailSetting({ organizationId, requestOptions } = {}) {
+  const activeOrganizationId = useActiveOrganization();
+  const orgId = organizationId ?? activeOrganizationId;
   const [setting, setSetting] = useState(() => initialSetting());
   const [attempt, setAttempt] = useState(0);
   const sequence = useRef({ version: 0 });
@@ -46,7 +47,7 @@ export default function NotificationEmailSetting() {
   useEffect(() => {
     const counter = sequence.current;
     const version = ++counter.version;
-    const current = () => version === counter.version && getActiveOrganizationId() === orgId;
+    const current = () => version === counter.version && (organizationId !== undefined || getActiveOrganizationId() === orgId);
     inFlight.current = false;
     setSetting(initialSetting(orgId));
 
@@ -55,7 +56,7 @@ export default function NotificationEmailSetting() {
         if (!getToken()) throw new Error("Sign in to manage notification email.");
         const externalId = await resolveAirtimeOrganization(orgId);
         if (!current()) return;
-        const organization = organizationFromResponse(await GetOrganization(externalId));
+        const organization = organizationFromResponse(await GetOrganization(externalId, requestOptions));
         if (current()) setSetting({ ...initialSetting(orgId), externalId, organization, email: recipientEmail(organization), loading: false });
       } catch (error) {
         if (current()) setSetting((previous) => ({ ...previous, loading: false, error: errorMessage(error, "Unable to load notification email. Please try again.") }));
@@ -63,7 +64,7 @@ export default function NotificationEmailSetting() {
     }
     if (orgId) load();
     return () => { counter.version++; };
-  }, [orgId, attempt]);
+  }, [orgId, attempt, organizationId, requestOptions]);
 
   const active = !!orgId && setting.orgId === orgId;
   const ready = active && !!setting.organization && !setting.loading;
@@ -71,7 +72,7 @@ export default function NotificationEmailSetting() {
 
   const save = async (event) => {
     event.preventDefault();
-    if (!ready || setting.saving || inFlight.current || getActiveOrganizationId() !== orgId) return;
+    if (!ready || setting.saving || inFlight.current || (organizationId === undefined && getActiveOrganizationId() !== orgId)) return;
     const email = setting.email.trim();
     setSetting((previous) => ({ ...previous, error: "", invalid: false, saved: false }));
     if (email && !emailSchema.safeParse(email).success) {
@@ -81,7 +82,7 @@ export default function NotificationEmailSetting() {
     if (!getToken()) return;
 
     const version = sequence.current.version;
-    const current = () => version === sequence.current.version && getActiveOrganizationId() === orgId;
+    const current = () => version === sequence.current.version && (organizationId !== undefined || getActiveOrganizationId() === orgId);
     inFlight.current = true;
     setSetting((previous) => ({ ...previous, saving: true }));
     try {

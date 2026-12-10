@@ -79,16 +79,26 @@ export function Sidebar({
   const [chatbotOpen, setChatbotOpen] = useState(isChatbotActive);
   const [settingsOpen, setSettingsOpen] = useState(isSettingsActive);
 
-  // Global unread badge sync — runs on every page the sidebar mounts on,
-  // not just the inbox pages, and keeps polling for new messages.
   useEffect(() => {
-    if (!organizationId) return;
-    pollUnread(organizationId);
-    const interval = setInterval(() => {
-      pollUnread(organizationId);
-    }, 15000);
-    return () => clearInterval(interval);
-  }, [organizationId, pollUnread]);
+    if (!organizationId || pathname.startsWith(`${BASE}/inbox`)) return;
+    const controller = new AbortController();
+    let polling = false;
+    const refresh = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        await pollUnread(organizationId, controller.signal);
+      } finally {
+        polling = false;
+      }
+    };
+    void refresh();
+    const interval = setInterval(refresh, 15000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
+  }, [organizationId, pathname, pollUnread]);
 
   useEffect(() => {
     if (isMobileOpen && onMobileClose) {

@@ -32,7 +32,7 @@ export function useWebSocket() {
 
     const connectWebSocket = () => {
       try {
-        const wsUrl = `wss://peakdata-1048592730476.europe-west4.run.app/whatsapp/websocket?org_id=${organizationId}`;
+        const wsUrl = `wss://peakdata-1048592730476.europe-west4.run.app/whatsapp/websocket?org_id=${encodeURIComponent(organizationId)}`;
         const ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {
@@ -88,7 +88,10 @@ export function useWebSocket() {
         clearTimeout(reconnectTimeoutRef.current);
       }
       if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.onmessage = null;
         wsRef.current.close();
+        wsRef.current = null;
       }
     };
   }, [organizationId, toast, setHasNewMessage]);
