@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useChannels } from "@/lib/whatsapp/use-channels";
 import { useFlows } from "@/lib/whatsapp/use-flows";
-import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
+import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
 import { Button } from "@/components/whatsapp/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/whatsapp/ui/card";
 import { Label } from "@/components/whatsapp/ui/label";
@@ -42,7 +42,7 @@ export function KeywordManager({ organizationExternalId }: { organizationExterna
           "eq__organization_id": organizationExternalId,
           "eq__is_active": "true",
         });
-        const response = await requestFlowbot(`/channel-keywords?${params}`);
+        const response = await fetch(`${FLOWBOT_BASE_URL}/channel-keywords?${params}`, { cache: "no-store", headers: flowbotHeaders });
         if (response.ok) {
           const data = await response.json();
           setKeywords(data.results || []);
@@ -75,8 +75,9 @@ export function KeywordManager({ organizationExternalId }: { organizationExterna
 
     try {
       setLoading(true);
-      const response = await requestFlowbot("/channel-keywords", {
+      const response = await fetch(`${FLOWBOT_BASE_URL}/channel-keywords`, {
         method: "POST",
+        headers: flowbotHeaders,
         body: JSON.stringify({
           channel_id: parseInt(selectedChannel),
           flow_id: parseInt(selectedFlow),
@@ -91,7 +92,7 @@ export function KeywordManager({ organizationExternalId }: { organizationExterna
 
       // Re-fetch the full list to get server-assigned IDs and linked data
       const listParams = new URLSearchParams({ orderby: "id DESC", "eq__organization_id": organizationExternalId, "eq__is_active": "true" });
-      const listResponse = await requestFlowbot(`/channel-keywords?${listParams}`);
+      const listResponse = await fetch(`${FLOWBOT_BASE_URL}/channel-keywords?${listParams}`, { cache: "no-store", headers: flowbotHeaders });
       if (listResponse.ok) {
         const data = await listResponse.json();
         setKeywords(data.results || []);
@@ -222,7 +223,10 @@ export function KeywordManager({ organizationExternalId }: { organizationExterna
                       size="sm"
                       onClick={async () => {
                         try {
-                          const response = await requestFlowbot(`/trigger/${kw.id}/deactivate`, { method: "PUT" });
+                          const response = await fetch(`${FLOWBOT_BASE_URL}/trigger/${kw.id}/deactivate`, {
+                            method: "PUT",
+                            headers: flowbotHeaders,
+                          });
                           if (response.ok) {
                             setKeywords(keywords.filter((k) => k.id !== kw.id));
                           }

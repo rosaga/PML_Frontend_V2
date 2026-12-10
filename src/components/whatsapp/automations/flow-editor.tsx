@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useFlows } from "@/lib/whatsapp/use-flows";
 import { useToast } from "@/hooks/whatsapp/use-toast";
-import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
+import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
 import { getMetaFlows, type MetaFlow } from "@/lib/whatsapp/meta-flows-api";
 import { Button } from "@/components/whatsapp/ui/button";
 import { ArrowLeft, Save } from "lucide-react";
@@ -60,7 +60,13 @@ function buildEdgesFromNodes(nodeList: FlowNode[]): Edge[] {
   return result;
 }
 
-export function FlowEditor({ organizationExternalId, metaFlowsOrganizationId, flowId, onBack, initialTemplateNodes = [] }: FlowEditorProps) {
+export function FlowEditor({
+  organizationExternalId,
+  metaFlowsOrganizationId,
+  flowId,
+  onBack,
+  initialTemplateNodes = [],
+}: FlowEditorProps) {
   const { flows } = useFlows(organizationExternalId);
   const { toast } = useToast();
   const [metaFlows, setMetaFlows] = useState<MetaFlow[]>([]);
@@ -132,7 +138,7 @@ export function FlowEditor({ organizationExternalId, metaFlowsOrganizationId, fl
       setLoading(true);
 
       // Use list endpoint with eq__id — no single-flow endpoint exists
-      const flowResponse = await requestFlowbot(`/flows?eq__id=${flowId}`);
+      const flowResponse = await fetch(`${FLOWBOT_BASE_URL}/flows?eq__id=${flowId}`, { cache: "no-store", headers: flowbotHeaders });
       if (!flowResponse.ok) throw new Error(`Flow fetch failed: ${flowResponse.status}`);
       const flowData = await flowResponse.json();
       const flowItem = (flowData.results || [])[0];
@@ -149,7 +155,7 @@ export function FlowEditor({ organizationExternalId, metaFlowsOrganizationId, fl
       // created and the API will return empty; template nodes are already in state.
       if (initialTemplateNodes.length === 0) {
         try {
-          const nodesResponse = await requestFlowbot(`/flows/${flowId}/linked-nodes`);
+          const nodesResponse = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/linked-nodes`, { cache: "no-store", headers: flowbotHeaders });
           if (nodesResponse.ok) {
             const nodesData = await nodesResponse.json();
             const nodeList: FlowNode[] = nodesData.nodes || nodesData || [];
@@ -271,8 +277,9 @@ export function FlowEditor({ organizationExternalId, metaFlowsOrganizationId, fl
           return isApiId ? { ...base, id: Number(n.id) } : base;
         });
 
-        const batchResponse = await requestFlowbot("/nodes/batch", {
+        const batchResponse = await fetch(`${FLOWBOT_BASE_URL}/nodes/batch`, {
           method: "POST",
+          headers: flowbotHeaders,
           body: JSON.stringify({ flow_id: fid, nodes: nodesPayload }),
         });
         if (!batchResponse.ok) {

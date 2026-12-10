@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { requestFlowbot } from "./flowbot-api";
+import { FLOWBOT_BASE_URL, flowbotHeaders } from "./flowbot-api";
 
 export interface Channel {
   id: number;
@@ -27,7 +27,10 @@ export function useChannels(organizationId: string | null) {
       try {
         setLoading(true);
         setError(null);
-        const response = await requestFlowbot(`/channels?eq__organization_id=${encodeURIComponent(organizationId)}`);
+        const response = await fetch(
+          `${FLOWBOT_BASE_URL}/channels?eq__organization_id=${organizationId}`,
+          { cache: "no-store", headers: flowbotHeaders }
+        );
         if (!response.ok) throw new Error("Failed to fetch channels");
         const data = await response.json();
         setChannels(data.results || data.data || []);

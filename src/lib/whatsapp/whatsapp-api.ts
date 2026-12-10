@@ -231,6 +231,7 @@ export async function getTemplates(
     const url = `/api/whatsapp/whatsapp-internal/templates${queryString ? `?${queryString}` : ""}`;
     
     const response = await fetch(url, {
+      cache: "no-store",
       method: "GET",
       headers: buildHeaders(config, { includeWaba: true }),
     });
@@ -252,6 +253,7 @@ export async function getTemplateByName(
 ): Promise<ApiResponse<Template>> {
   try {
     const response = await fetch(`/api/whatsapp/whatsapp-internal/templates?name=${encodeURIComponent(templateName)}`, {
+      cache: "no-store",
       method: "GET",
       headers: buildHeaders(config, { includeWaba: true }),
     });
@@ -277,6 +279,7 @@ export async function getTemplateById(
 ): Promise<ApiResponse<Template>> {
   try {
     const response = await fetch(`/api/whatsapp/whatsapp-internal/templates/${templateId}`, {
+      cache: "no-store",
       method: "GET",
       headers: buildHeaders(config, { includeWaba: true }),
     });
@@ -393,6 +396,7 @@ export async function sendBulkMessages(
 export async function getUserDetails(config: ApiConfig): Promise<ApiResponse<UserDetails>> {
   try {
     const response = await fetch("/api/whatsapp/whatsapp-internal/user", {
+      cache: "no-store",
       method: "GET",
       headers: buildHeaders(config, { includeWaba: true }),
     });
@@ -410,6 +414,7 @@ export async function getUserDetails(config: ApiConfig): Promise<ApiResponse<Use
 export async function getWabaInfo(config: ApiConfig): Promise<ApiResponse<Record<string, unknown>>> {
   try {
     const response = await fetch("/api/whatsapp/whatsapp-internal/user", {
+      cache: "no-store",
       method: "GET",
       headers: buildHeaders(config, { includeWaba: true }),
     });
@@ -449,6 +454,7 @@ export async function setWebhook(
 export async function getWebhook(config: ApiConfig): Promise<ApiResponse<WebhookConfig>> {
   try {
     const response = await fetch("/api/whatsapp/whatsapp-internal/webhook", {
+      cache: "no-store",
       method: "GET",
       headers: buildHeaders(config, { includeWaba: true }),
     });

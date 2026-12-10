@@ -1,9 +1,7 @@
-import { Inter } from "next/font/google";
+import { inter } from "@/app/fonts/inter";
 import "../../globals.css";
 import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import { TechProviderShell } from "@/components/tech-provider/dashboard-shell";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata = {
   title: "Tech Provider | Peak Mobile",

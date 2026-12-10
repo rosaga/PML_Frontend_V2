@@ -346,6 +346,7 @@ function GroupContactsContent() {
       url.searchParams.set("page", page.toString());
 
       const response = await fetch(url.toString(), {
+        cache: "no-store",
         headers: { "x-auth-token": localStorage.getItem("token") || "" },
       });
       const data = await response.json();

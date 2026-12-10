@@ -28,6 +28,7 @@ export function BalanceCard() {
 
         setLoading(true);
         const response = await fetch("/api/whatsapp/balance", {
+          cache: "no-store",
           headers: {
             "x-display-phone-number": displayPhoneNumber,
             "x-api-key": config.apiKey,

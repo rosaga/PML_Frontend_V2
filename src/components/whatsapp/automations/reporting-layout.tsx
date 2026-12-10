@@ -21,7 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/whatsapp/ui/table";
-import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
+import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
 import { useFlows } from "@/lib/whatsapp/use-flows";
 import {
   RefreshCw,
@@ -86,7 +86,10 @@ function ContactsTab({ organizationExternalId }: { organizationExternalId?: stri
     try {
       const params = new URLSearchParams({ page: String(p), size: String(PAGE_SIZE) });
       if (organizationExternalId) params.set("eq__organization_id", organizationExternalId);
-      const res = await requestFlowbot(`/contacts?${params}`);
+      const res = await fetch(
+        `${FLOWBOT_BASE_URL}/contacts?${params}`,
+        { cache: "no-store", headers: flowbotHeaders }
+      );
       if (res.ok) {
         const data = await res.json();
         setContacts(data.results || []);
@@ -195,7 +198,10 @@ function AnalyticsTab({ flows, flowsLoading }: { flows: any[]; flowsLoading: boo
     setLoading(true);
     setError(null);
     try {
-      const res = await requestFlowbot(`/flows/${flowId}/analytics`);
+      const res = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/analytics`, {
+        cache: "no-store",
+        headers: flowbotHeaders,
+      });
       if (!res.ok) throw new Error("Failed to fetch analytics");
       setAnalytics(await res.json());
     } catch {
@@ -316,7 +322,8 @@ function ResponsesTab({ flows, flowsLoading }: { flows: any[]; flowsLoading: boo
     setLoading(true);
     setError(null);
     try {
-      const res = await requestFlowbot(`/flows/${flowId}/responses`);
+      const url = `${FLOWBOT_BASE_URL}/flows/${flowId}/responses`;
+      const res = await fetch(url, { cache: "no-store", headers: flowbotHeaders });
       if (!res.ok) throw new Error("Failed to fetch responses");
       const data = await res.json();
       setResponses(Array.isArray(data) ? data : []);
@@ -492,6 +499,7 @@ export function ReportingLayout({
   scopeContactsToOrganization?: boolean;
 }) {
   const { flows, loading: flowsLoading } = useFlows(organizationExternalId);
+  const contactsOrganizationId = scopeContactsToOrganization ? organizationExternalId : undefined;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -508,7 +516,9 @@ export function ReportingLayout({
           </TabsList>
 
           <TabsContent value="contacts">
-            <ContactsTab organizationExternalId={scopeContactsToOrganization ? organizationExternalId : undefined} />
+            {contactsOrganizationId !== "" && (
+              <ContactsTab key={contactsOrganizationId} organizationExternalId={contactsOrganizationId} />
+            )}
           </TabsContent>
 
           <TabsContent value="analytics">

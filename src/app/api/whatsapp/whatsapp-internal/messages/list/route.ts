@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { messageListErrorMessage } from "@/lib/whatsapp/message-list-errors";
 
+export const dynamic = "force-dynamic";
+
 const PEAKDATA_BASE_URL = "https://peakdata-1048592730476.europe-west4.run.app";
 
 export async function GET(request: NextRequest) {

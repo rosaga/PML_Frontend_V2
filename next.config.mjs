@@ -1,24 +1,34 @@
 import withPWAInit from 'next-pwa';
-import defaultCaching from 'next-pwa/cache.js';
+import runtimeCaching from 'next-pwa/cache.js';
 
 const withPWA = withPWAInit({
   dest: 'public',
   register: true,
   skipWaiting: true,
+  disable: process.env.NODE_ENV === 'development',
   runtimeCaching: [
     {
-      urlPattern: ({ url }) => url.pathname === '/api/v2/payment' || url.pathname.startsWith('/api/v2/payment/') ||
-        url.pathname === '/api/tech-provider/contact-names' || url.pathname.startsWith('/api/tech-provider/directory/') ||
-        /^\/api\/v2\/meta\/connections\/[^/]+\/(messages|conversations|campaigns|contacts|analytics)(\/|$)/.test(url.pathname),
+      urlPattern: ({ url, request, sameOrigin }) => (
+        (sameOrigin && /^\/(?:apps|api)\/whatsapp(?:\/|$)/.test(url.pathname)) ||
+        request.cache === 'no-store'
+      ),
       handler: 'NetworkOnly',
+      options: { fetchOptions: { cache: 'no-store' } },
     },
-    ...defaultCaching,
+    ...runtimeCaching,
   ],
-  disable: process.env.NODE_ENV === 'development',
 });
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  async headers() {
+    return [
+      {
+        source: '/api/whatsapp/:path*',
+        headers: [{ key: 'Cache-Control', value: 'no-store' }],
+      },
+    ];
+  },
   async redirects() {
     return [
       {

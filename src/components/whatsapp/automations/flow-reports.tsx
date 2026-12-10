@@ -56,6 +56,7 @@ export function FlowReports() {
     setError(null);
     try {
       const res = await fetch(`${FLOWBOT_BASE_URL}/flows/${flowId}/responses`, {
+        cache: "no-store",
         headers: flowbotHeaders,
       });
       if (!res.ok) throw new Error("Failed to fetch responses");

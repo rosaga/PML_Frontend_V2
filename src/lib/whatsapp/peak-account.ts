@@ -39,11 +39,11 @@ export class PeakAccountVerificationError extends Error {
   }
 }
 
-export async function verifyPeakAccount(organizationExternalId: string, token: string) {
+export async function verifyPeakAccount(organizationExternalId: string, token: string, signal?: AbortSignal) {
   const params = new URLSearchParams({ organization_external_id: organizationExternalId.trim() });
   const response = await fetch(
     `https://peakdata-1048592730476.europe-west4.run.app/whatsapp/account/verify?${params}`,
-    { method: "GET", cache: "no-store", headers: { Authorization: `Bearer ${token}` } }
+    { method: "GET", cache: "no-store", headers: { Authorization: `Bearer ${token}` }, signal }
   );
   const result = await response.json().catch(() => null);
   if (!response.ok) {
@@ -71,7 +71,7 @@ export async function verifyPeakAccount(organizationExternalId: string, token: s
   // Keep the existing provider-backed operations working for authorized accounts.
   const accountResponse = await fetch(
     `https://peakdata-1048592730476.europe-west4.run.app/whatsapp/account?${params}`,
-    { method: "GET", cache: "no-store", headers: { Authorization: `Bearer ${token}` } }
+    { method: "GET", cache: "no-store", headers: { Authorization: `Bearer ${token}` }, signal }
   );
   if (accountResponse.status === 401) {
     throw new PeakAccountVerificationError(401, "Please sign in again to check this organization's WhatsApp account.");

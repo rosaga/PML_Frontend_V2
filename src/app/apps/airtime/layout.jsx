@@ -1,12 +1,10 @@
 import AirtimeOrganizationScope from "@/components/airtime-rewards/organizationScope";
-import { Inter } from "next/font/google";
+import { inter } from "@/app/fonts/inter";
 import "../../../app/globals.css";
 import SidebarAirtime from "@/components/sidebarairtime/sidebarairtime";
 import Navbar from "@/components/airtime-navbar/navbar";
 import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import TermsUpdateBanner from "@/components/terms-update-banner/terms-update-banner";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata = {
   title: "Peak Mobile",

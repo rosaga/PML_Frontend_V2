@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+export const fetchCache = "force-no-store";
+
 const BALANCE_API_URL = "https://consolev1.pinbot.ai/api/get-user-balance";
 const BALANCE_API_KEY = "94bafe77-9f78-11f0-98fc-02c8a5e042bd";
 

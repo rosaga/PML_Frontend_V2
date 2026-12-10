@@ -1,9 +1,7 @@
-import { Inter } from "next/font/google";
+import { inter } from "@/app/fonts/inter";
 // @ts-ignore: allow side-effect CSS import in this layout file
 import "./signin.css";
 import SessionProviderWrapper from '@/components/SessionProviderWrapper';
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata = {
   manifest: "/manifest.json",

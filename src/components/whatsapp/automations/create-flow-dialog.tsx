@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { requestFlowbot } from "@/lib/whatsapp/flowbot-api";
+import { FLOWBOT_BASE_URL, flowbotHeaders } from "@/lib/whatsapp/flowbot-api";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -900,8 +900,9 @@ export function CreateFlowDialog({
 
     try {
       setLoading(true);
-      const response = await requestFlowbot("/flows", {
+      const response = await fetch(`${FLOWBOT_BASE_URL}/flows`, {
         method: "POST",
+        headers: flowbotHeaders,
         body: JSON.stringify({
           name: formData.name.trim(),
           description: formData.description.trim() || selectedTemplate.description,
@@ -914,8 +915,9 @@ export function CreateFlowDialog({
       if (!response.ok) throw new Error("Failed to create flow");
 
       // API returns 201 empty body — re-fetch to get the new ID
-      const listResponse = await requestFlowbot(
-        `/flows?eq__organization_id=${encodeURIComponent(organizationExternalId)}&page=1&size=1&orderby=created_at%20desc`
+      const listResponse = await fetch(
+        `${FLOWBOT_BASE_URL}/flows?eq__organization_id=${encodeURIComponent(organizationExternalId)}&page=1&size=1&orderby=created_at%20desc`,
+        { cache: "no-store", headers: flowbotHeaders }
       );
       if (listResponse.ok) {
         const listData = await listResponse.json();

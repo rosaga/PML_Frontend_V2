@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { GetAccounts } from '../api/actions/accounts/accounts';
 import '../../app/globals.css';
 import { GetSenderId } from '../api/actions/senderId/senderId';
-import { pendingPaymentReturn } from '@/lib/payments/checkout';
+import { WHATSAPP_ORGANIZATION_KEY } from '@/lib/whatsapp/organization-storage';
 
 const UserOrgs = () => {
   const [isLoaded, setIsLoaded] = useState(false);
@@ -57,14 +57,13 @@ const UserOrgs = () => {
     getSenderIds(account.id);
 
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('selectedAccountId');
-      localStorage.removeItem('selectedAccountName');
       localStorage.removeItem('signupEmail');
       localStorage.setItem('selectedAccountId', account.id);
       localStorage.setItem('selectedAccountName', account.name);
+      localStorage.removeItem(WHATSAPP_ORGANIZATION_KEY);
     }
 
-    router.push(pendingPaymentReturn() || '/miniapp');
+    router.push('/miniapp');
   };
 
   const handleCloseOptionModal = () => {

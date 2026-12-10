@@ -55,7 +55,7 @@ export function FlowsList({ onEditFlow }: FlowsListProps) {
     try {
       setLoading(true);
       const response = await fetch(
-        `/api/whatsapp/flows?organization_id=${organizationExternalId}&size=50&page=1`
+        `/api/whatsapp/flows?organization_id=${organizationExternalId}&size=50&page=1`, { cache: "no-store" }
       );
       if (!response.ok) {
         throw new Error("Failed to fetch flows");

@@ -11,15 +11,12 @@ const CSV_CHECKER_URL =
 
 const CSV_CHECKER_ORIGIN = new URL(CSV_CHECKER_URL).origin;
 
-const NewGroupModal = ({ closeModal, successActionLabel, onSuccessAction }) => {
+const NewGroupModal = ({ closeModal, successActionLabel, onSuccessAction, organizationId }) => {
   const router = useRouter();
   const pathname = usePathname();
   const [, , service = ""] = pathname.split("/");
 
-  let org_id = null;
-  if (typeof window !== "undefined") {
-    org_id = localStorage.getItem("selectedAccountId");
-  }
+  const org_id = organizationId ?? (typeof window === "undefined" ? null : localStorage.getItem("selectedAccountId"));
 
   const [groupName, setGroupName] = useState("");
   const [csvFile, setCsvFile] = useState(null);

@@ -60,7 +60,7 @@ const SENDER_COLUMNS = [
 const groupRowId = (row) => row.id;
 const senderRowId = (row) => row.service_id ?? row.sendername;
 
-export default function ProfileResources({ accountId }) {
+export default function ProfileResources({ accountId, requestOptions }) {
   const [view, setView] = useState("groups");
   const [modal, setModal] = useState(null);
   const [rows, setRows] = useState([]);
@@ -81,8 +81,8 @@ export default function ProfileResources({ accountId }) {
     async function loadResources() {
       try {
         const response = view === "groups"
-          ? await GetGroups(accountId, groupPage, groupPageSize)
-          : await GetSenderId(accountId);
+          ? await GetGroups(accountId, groupPage, groupPageSize, undefined, requestOptions)
+          : await GetSenderId(accountId, undefined, undefined, requestOptions);
         const data = view === "groups" ? response.data?.data : response.data;
         if (response.errors || !Array.isArray(data)) {
           throw new Error(`Unable to load your ${view === "groups" ? "groups" : "sender names"}. Please try again.`);
@@ -100,7 +100,7 @@ export default function ProfileResources({ accountId }) {
 
     loadResources();
     return () => { cancelled = true; };
-  }, [accountId, view, groupPage, groupPageSize, attempt]);
+  }, [accountId, view, groupPage, groupPageSize, attempt, requestOptions]);
 
   const changeView = (nextView) => {
     if (view === nextView) return;
@@ -201,8 +201,8 @@ export default function ProfileResources({ accountId }) {
           )}
       </div>
 
-      {modal === "groups" && <NewGroupModal closeModal={closeModal} successActionLabel="View my groups" onSuccessAction={closeModal} />}
-      {modal === "senders" && <NewSenderID closeModal={closeModal} />}
+      {modal === "groups" && <NewGroupModal organizationId={accountId} closeModal={closeModal} successActionLabel="View my groups" onSuccessAction={closeModal} />}
+      {modal === "senders" && <NewSenderID organizationId={accountId} closeModal={closeModal} />}
     </section>
   );
 }

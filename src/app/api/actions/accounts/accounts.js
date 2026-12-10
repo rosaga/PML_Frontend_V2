@@ -2,9 +2,9 @@ import axios from 'axios';
 import apiUrl from "../../utils/apiUtils/apiUrl";
 import { authHeaders } from '../../../api/utils/headers/headers';
 
-export async function GetOrganization(externalId) {
+export async function GetOrganization(externalId, requestOptions) {
   const config = await authHeaders();
-  return axios.get(`${apiUrl.GET_ACCOUNTS}/${encodeURIComponent(externalId)}`, config);
+  return axios.get(`${apiUrl.GET_ACCOUNTS}/${encodeURIComponent(externalId)}`, { ...config, ...requestOptions });
 }
 
 export async function UpdateOrganizationPhone(externalId, phoneNumber) {

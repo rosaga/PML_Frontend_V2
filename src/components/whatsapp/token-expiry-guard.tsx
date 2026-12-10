@@ -3,7 +3,7 @@
 import { useConfig } from "@/lib/whatsapp/config-context";
 
 export function TokenExpiryGuard({ children }: { children: React.ReactNode }) {
-  const { pmlTokenExpired, pmlLoginUrl } = useConfig();
+  const { pmlTokenExpired, signOut } = useConfig();
 
   return (
     <>
@@ -25,7 +25,7 @@ export function TokenExpiryGuard({ children }: { children: React.ReactNode }) {
               Your PeakMobile session has expired. Please log back in to continue using the app.
             </p>
             <button
-              onClick={() => { window.location.href = pmlLoginUrl(); }}
+              onClick={signOut}
               className="w-full rounded-xl bg-green-600 px-4 py-3 text-sm font-semibold text-white hover:bg-green-700 active:scale-95 transition-all"
             >
               Log in via PeakMobile

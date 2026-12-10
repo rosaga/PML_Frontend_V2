@@ -130,7 +130,6 @@ interface FlowbotMetaFlow {
   is_active?: boolean;
   description?: string;
   meta_flow_id?: string;
-  catalogue_id?: string;
   flow_message_version?: string;
   body_text?: string;
   forward_to_chatbot?: boolean;
@@ -156,7 +155,7 @@ interface FlowbotMetaFlowResponse {
 }
 
 function normalizeMetaFlow(flow: FlowbotMetaFlow): MetaFlow {
-  const flowId = flow.flow_id || flow.meta_flow_id || flow.catalogue_id || "";
+  const flowId = flow.flow_id || flow.meta_flow_id || "";
   const flowName = flow.flow_name || flow.name || "";
   const defaultCta = flow.default_cta || flow.flow_cta || "";
   const type = flow.type === "CATALOGUE" ? "CATALOGUE" : "META_FLOW";
@@ -319,7 +318,7 @@ export async function getMetaFlows(
     if (type) url.searchParams.set("eq__type", type);
     const response = await fetch(
       url.toString(),
-      { method: "GET" }
+      { cache: "no-store", method: "GET" }
     );
     const result = await parseApiResponse<unknown>(response, "Failed to fetch Meta Flows");
     if (!result.success) return { success: false, error: result.error };
@@ -345,7 +344,6 @@ export async function createMetaFlow(
             name: flow.flow_name,
             description: flow.description || flow.flow_name,
             type: "CATALOGUE",
-            ...(flow.flow_id ? { catalogue_id: flow.flow_id } : {}),
           }
         : {
             organization_id: organizationExternalId,
@@ -404,7 +402,7 @@ export async function getMetaFlowSubmissions(
   try {
     const url = new URL(`${META_FLOW_RECORDS_URL}/${encodeURIComponent(metaFlowRecordId)}/responses`);
     if (filters.organization_id) url.searchParams.set("eq__organization_id", filters.organization_id);
-    const response = await fetch(url.toString(), { method: "GET" });
+    const response = await fetch(url, { cache: "no-store", method: "GET" });
     const result = await parseApiResponse<unknown>(response, "Failed to fetch Meta Flow responses");
     if (!result.success) return { success: false, error: result.error };
 

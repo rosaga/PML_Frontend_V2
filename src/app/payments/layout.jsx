@@ -1,8 +1,7 @@
-import { Inter } from "next/font/google";
+import { inter } from "@/app/fonts/inter";
 import "../globals.css";
 import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 
-const inter = Inter({ subsets: ["latin"] });
 export const metadata = { title: "Payment status | Peak Mobile" };
 
 export default function PaymentsLayout({ children }) {
