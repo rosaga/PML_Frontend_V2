@@ -34,7 +34,6 @@ export const getToken = () => {
 };
 
 
-
 export const setToken = (token) => {
   if (typeof window !== 'undefined') {
     const expirationTime = Date.now() + 3600000;
